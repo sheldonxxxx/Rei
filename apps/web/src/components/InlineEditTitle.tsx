@@ -1,6 +1,7 @@
 import { cn } from "cn";
 import { useEffect, useRef, useState } from "react";
 import { Input } from "@/components/primitives/input.tsx";
+import { isImeKey } from "../lib/ime.ts";
 import { Tip } from "./Tip.tsx";
 
 /**
@@ -52,6 +53,7 @@ export function InlineEditTitle({
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => void commit()}
         onKeyDown={(e) => {
+          if (isImeKey(e)) return;
           if (e.key === "Enter") void commit();
           if (e.key === "Escape") {
             setDraft(value);

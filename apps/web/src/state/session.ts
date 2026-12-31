@@ -5,6 +5,7 @@ import {
   type MessageContext,
   type MessageId,
   type Run,
+  type SendWhenBusy,
   type Session,
   type SessionEvent,
   type ViewState,
@@ -20,6 +21,8 @@ export interface PendingMessage extends MessageContext {
   /** Set when the send failed after retries; the user can retry with the same requestId. */
   error?: string;
   sending: boolean;
+  /** What this message asked to do if a reply was running, when it was not the setting's default. */
+  whenBusy?: SendWhenBusy;
 }
 
 /**
@@ -64,10 +67,12 @@ export type SessionAction =
   | { type: "event"; event: SessionEvent }
   /** An older page from GET /api/sessions/:id/transcript, requested with the `before` it was asked from. */
   | { type: "earlier.loaded"; from: MessageId; items: Message[]; before: MessageId | null }
-  | ({ type: "local.add"; requestId: string; text: string; now: number } & MessageContext)
+  | ({ type: "local.add"; requestId: string; text: string; now: number; whenBusy?: SendWhenBusy } & MessageContext)
   | { type: "local.sent"; requestId: string; messageId: string }
   | { type: "local.failed"; requestId: string; error: string }
-  | { type: "local.retry"; requestId: string };
+  | { type: "local.retry"; requestId: string }
+  /** The user gave up on a failed send, or took it back into the composer. */
+  | { type: "local.discard"; requestId: string };
 
 /** Earlier pages, then the window; an item in both (the window grew back over a page) shows once, from the window. */
 function derive(state: SessionState): SessionState {
@@ -108,6 +113,8 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
             mentions: action.mentions,
             selectedSkills: action.selectedSkills,
             ...(action.replyTo ? { replyTo: action.replyTo } : {}),
+            ...(action.location ? { location: action.location } : {}),
+            ...(action.whenBusy ? { whenBusy: action.whenBusy } : {}),
             createdAt: action.now,
             sending: true,
           },
@@ -136,6 +143,8 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
           return { ...rest, sending: true };
         }),
       };
+    case "local.discard":
+      return { ...state, pending: state.pending.filter((p) => p.requestId !== action.requestId) };
     case "earlier.loaded": {
       // Only the page asked for from where the list starts now (a late answer to an older request is dropped).
       if (state.before !== action.from) return state;

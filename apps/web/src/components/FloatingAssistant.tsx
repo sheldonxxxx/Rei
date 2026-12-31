@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils.ts";
 import { describeError } from "../api/client.ts";
 import { approvalGroups } from "../lib/approvals.ts";
 import { assistantStatus, firstLine, latestAssistant, waitingFor } from "../lib/assistant.ts";
+import { isImeKey } from "../lib/ime.ts";
 import { canReferenceMessage, replyAuthorLabel, toMessageReference } from "../lib/replyReference.ts";
 import { captureScrollAnchor, restoreScrollAnchor, type ScrollAnchor } from "../lib/scrollAnchor.ts";
 import { useStoredFlag } from "../lib/storage.ts";
@@ -53,6 +54,8 @@ interface Props {
   onRetry?: ((p: PendingMessage) => void) | undefined;
   /** Told whether the card is open (its latest reply on screen) or folded into the bot. */
   onOpenChange?: ((open: boolean) => void) | undefined;
+  /** Given the unsent text when the card goes away, so it is not lost with it. */
+  onLeave?: ((text: string, replyTo: MessageReference | null) => void) | undefined;
 }
 
 /**
@@ -81,6 +84,7 @@ export function FloatingAssistant({
   failed,
   onRetry,
   onOpenChange,
+  onLeave,
 }: Props) {
   const [minimized, setMinimized] = useStoredFlag(MINIMIZED_KEY);
   // Expanded: a taller, wider card showing the loaded conversation.
@@ -88,6 +92,17 @@ export function FloatingAssistant({
   const [replyTo, setReplyTo] = useState<MessageReference | null>(null);
   const [jumpTarget, setJumpTarget] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Kept here, not in the line itself, which goes away while the card is folded.
+  const [text, setText] = useState("");
+  const leaving = useRef({ text, replyTo, onLeave });
+  leaving.current = { text, replyTo, onLeave };
+  useEffect(
+    () => () => {
+      const left = leaving.current;
+      if (left.text.trim()) left.onLeave?.(left.text, left.replyTo);
+    },
+    [],
+  );
   useEffect(() => {
     void session.id;
     setReplyTo(null);
@@ -284,6 +299,8 @@ export function FloatingAssistant({
         agentName={agent?.name}
         running={running}
         stopping={stopping}
+        text={text}
+        onTextChange={setText}
         replyTo={replyTo}
         inputRef={inputRef}
         onClearReply={() => {
@@ -761,6 +778,8 @@ function MiniComposer({
   agentName,
   running,
   stopping,
+  text,
+  onTextChange: setText,
   replyTo,
   inputRef,
   onClearReply,
@@ -772,6 +791,8 @@ function MiniComposer({
   agentName: string | undefined;
   running: boolean;
   stopping: boolean;
+  text: string;
+  onTextChange: (text: string) => void;
   replyTo: MessageReference | null;
   inputRef: React.RefObject<HTMLInputElement | null>;
   onClearReply: () => void;
@@ -779,7 +800,6 @@ function MiniComposer({
   onSend: (text: string, context?: MessageContext) => void;
   onStop: () => void;
 }) {
-  const [text, setText] = useState("");
   const empty = text.trim() === "";
   const inputId = useId();
   const send = (e?: FormEvent) => {
@@ -791,6 +811,10 @@ function MiniComposer({
   };
   // Enter sends, but not the Enter that confirms an IME composition (Chinese, Japanese, Korean).
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (isImeKey(e)) {
+      if (e.key === "Enter") e.preventDefault(); // it must not submit the form either
+      return;
+    }
     if (e.key === "Escape" && replyTo) {
       e.preventDefault();
       onClearReply();
@@ -798,7 +822,6 @@ function MiniComposer({
     }
     if (e.key !== "Enter" || e.shiftKey) return;
     e.preventDefault();
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     send();
   };
   return (

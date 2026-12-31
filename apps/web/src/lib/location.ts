@@ -1,4 +1,5 @@
 import type { LocationPoint, LocationPrecision } from "@rei/protocol";
+import { UserError } from "./userError.ts";
 
 export type GeolocationPermissionState = "granted" | "prompt" | "denied" | "unsupported";
 
@@ -28,7 +29,7 @@ export async function queryGeolocationPermission(): Promise<GeolocationPermissio
 
 export function getBrowserLocation(precision: LocationPrecision = "fine", timeoutMs = 12_000): Promise<LocationPoint> {
   if (typeof navigator === "undefined" || !navigator.geolocation) {
-    return Promise.reject(new Error("Location is not supported in this browser."));
+    return Promise.reject(new UserError("Location is not supported in this browser."));
   }
   return new Promise((resolve, reject) => {
     navigator.geolocation.getCurrentPosition(
@@ -49,7 +50,7 @@ export function getBrowserLocation(precision: LocationPrecision = "fine", timeou
             : err.code === err.TIMEOUT
               ? "Timed out waiting for location."
               : "Could not get your location.";
-        reject(new Error(msg));
+        reject(new UserError(msg));
       },
       {
         enableHighAccuracy: precision === "fine",

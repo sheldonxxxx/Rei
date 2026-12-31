@@ -15,6 +15,7 @@ import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
+import { isImeKey } from "../lib/ime.ts";
 import { knowledgeHref, MCP_PATH, navigate, useMediaQuery } from "../lib/route.ts";
 import { ago } from "../lib/time.ts";
 import { BackButton } from "./BackButton.tsx";
@@ -385,7 +386,7 @@ function SearchBox({ api }: { api: Api }) {
       onBlur={() => window.setTimeout(() => setOpen(false), 150)}
       onEscape={() => setOpen(false)}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && hits?.[0]) go(hits[0].pageId);
+        if (e.key === "Enter" && !isImeKey(e) && hits?.[0]) go(hits[0].pageId);
       }}
     >
       {open && hits !== null && (

@@ -41,7 +41,15 @@ import {
   SEND_OVERRIDE_SHORTCUT,
   slashQuery,
 } from "../lib/composer.ts";
-import { type DraftFile, type DraftSkill, loadComposerDraft, saveComposerDraft } from "../lib/composerDraft.ts";
+import {
+  type ComposerDraft,
+  type DraftFile,
+  type DraftSkill,
+  loadComposerDraft,
+  saveComposerDraft,
+} from "../lib/composerDraft.ts";
+import { newId } from "../lib/id.ts";
+import { isImeKey } from "../lib/ime.ts";
 import { formatLocationCoords, formatLocationSummary, getBrowserLocation } from "../lib/location.ts";
 import { replyAuthorLabel } from "../lib/replyReference.ts";
 import { useDismiss } from "../lib/useDismiss.ts";
@@ -60,8 +68,16 @@ const COMPACTION_TEXT: Record<string, string> = {
   pending_placement: "The summary is ready and is being placed in the conversation…",
 };
 
+/** An attached location is where you are now: one saved with a draft longer ago than this is not sent. */
+const LOCATION_KEPT_MS = 60 * 60_000;
+/** Typing is saved this long after the latest key. */
+const SAVE_DELAY_MS = 400;
+
 export interface ComposerHandle {
-  restoreDraft(message: Message): void;
+  /** Puts a message back in the composer. False, with the reason shown, when another draft is in the way. */
+  restoreDraft(message: Pick<Message, "text"> & MessageContext): boolean;
+  /** Adds text typed elsewhere (the floating card) to the end of the draft, without taking the keyboard. */
+  addText(text: string, replyTo: MessageReference | null): void;
   setReplyTo(reference: MessageReference): void;
 }
 
@@ -179,15 +195,30 @@ export function Composer({
   const mounted = useRef(true);
   const menuId = useId();
   const savedSelection = useRef({ start: 0, end: 0 });
+  /** The draft as it is now, for a send that finishes after more was typed. */
+  const now = useRef({ text, mentions });
+  now.current = { text, mentions };
+  const composing = useRef(false);
+  /** Changing the text would break off a word being composed, so what needs to waits for its end. */
+  const afterComposition = useRef<(() => void) | null>(null);
   const restoreCursor = useRef<number | null>(null);
   useImperativeHandle(
     draftRef,
     () => ({
       restoreDraft(message) {
         ref.current?.focus();
-        if (!restored || sending || text || files.length || mentions.length || selectedSkills.length || replyTo) {
+        if (
+          !restored ||
+          sending ||
+          text ||
+          files.length ||
+          mentions.length ||
+          selectedSkills.length ||
+          replyTo ||
+          attachedLocation
+        ) {
           setNotice("Finish or clear your current draft first.");
-          return;
+          return false;
         }
         requestRef.current = null;
         restoreCursor.current = message.text.length;
@@ -195,16 +226,21 @@ export function Composer({
         setMentions(message.mentions ?? []);
         setSelectedSkills(message.selectedSkills ?? []);
         setReplyTo(message.replyTo ?? null);
-        setFiles(
-          (message.attachments ?? []).map((attachment) => ({
-            key: attachment.id,
-            file: new File([], attachment.name),
-            status: "ready",
-            attachment,
-          })),
-        );
+        setAttachedLocation(message.location ?? null);
+        filesRef.current = (message.attachments ?? []).map((attachment) => ({
+          key: attachment.id,
+          file: new File([], attachment.name),
+          status: "ready",
+          attachment,
+        }));
+        setFiles(filesRef.current);
         setPicker(null);
         setNotice("");
+        return true;
+      },
+      addText(added, reference) {
+        setText((current) => (current ? `${current}\n${added}` : added));
+        if (reference) setReplyTo((current) => current ?? reference);
       },
       setReplyTo(reference) {
         setReplyTo(reference);
@@ -212,7 +248,7 @@ export function Composer({
         ref.current?.focus();
       },
     }),
-    [restored, sending, text, files.length, mentions.length, selectedSkills.length, replyTo],
+    [restored, sending, text, files.length, mentions.length, selectedSkills.length, replyTo, attachedLocation],
   );
   const close = useCallback(() => {
     setPicker(null);
@@ -236,6 +272,12 @@ export function Composer({
             setText(draft.text);
             setMentions(draft.mentions);
             setReplyTo(draft.replyTo ?? null);
+            if (draft.location) {
+              if (Date.now() - draft.location.capturedAt <= LOCATION_KEPT_MS) setAttachedLocation(draft.location);
+              else setNotice("The attached location was more than an hour old, so it was removed.");
+            }
+            if (draft.lostFiles)
+              setNotice(`${draft.lostFiles.join(", ")} could not be restored on this device. Attach it again.`);
             const chips = draft.selectedSkills ?? [];
             setSelectedSkills(chips);
             // The chips were pinned when the draft was last open: check them against what the agent can use now.
@@ -272,12 +314,51 @@ export function Composer({
       cancelled = true;
     };
   }, [sessionId]);
+  /** The save that waits for a pause in the typing. */
+  const waitingSave = useRef<{ timer: number; run: () => void } | null>(null);
+  const flushDraft = useCallback(() => {
+    const waiting = waitingSave.current;
+    if (!waiting) return;
+    window.clearTimeout(waiting.timer);
+    waitingSave.current = null;
+    waiting.run();
+  }, []);
+  const lastDraft = useRef<ComposerDraft | null>(null);
   useEffect(() => {
-    if (sessionId && restored)
-      void saveComposerDraft(sessionId, { text, mentions, files, selectedSkills, replyTo }).catch(() =>
-        setNotice("Could not save this draft on this device. Keep this chat open until it is sent."),
-      );
-  }, [sessionId, restored, text, mentions, files, selectedSkills, replyTo]);
+    if (!sessionId || !restored) return;
+    const draft: ComposerDraft = { text, mentions, files, selectedSkills, replyTo, location: attachedLocation };
+    const before = lastDraft.current;
+    lastDraft.current = draft;
+    const run = () =>
+      void saveComposerDraft(sessionId, draft).catch(() => {
+        if (mounted.current)
+          setNotice("Could not save this draft on this device. Keep this chat open until it is sent.");
+      });
+    if (waitingSave.current) window.clearTimeout(waitingSave.current.timer);
+    waitingSave.current = null;
+    // Only typing waits. A sent (emptied) draft must not come back, and chips and files change rarely.
+    const typing =
+      text !== "" &&
+      before?.files === files &&
+      before.selectedSkills === selectedSkills &&
+      before.replyTo === replyTo &&
+      before.location === attachedLocation;
+    if (typing) waitingSave.current = { timer: window.setTimeout(flushDraft, SAVE_DELAY_MS), run };
+    else run();
+  }, [sessionId, restored, text, mentions, files, selectedSkills, replyTo, attachedLocation, flushDraft]);
+  // Leaving the chat, the tab or the app must not lose the latest words.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === "hidden") flushDraft();
+    };
+    window.addEventListener("pagehide", flushDraft);
+    document.addEventListener("visibilitychange", onHide);
+    return () => {
+      window.removeEventListener("pagehide", flushDraft);
+      document.removeEventListener("visibilitychange", onHide);
+      flushDraft();
+    };
+  }, [flushDraft]);
 
   const open = picker !== null;
   const slashOpen = picker?.source === "slash";
@@ -644,7 +725,7 @@ export function Composer({
                 next.filter((f) => f.status !== "rejected").map((f) => ({ size: f.attachment?.size ?? f.file.size })),
               );
       const draft: DraftFile = {
-        key: crypto.randomUUID(),
+        key: newId(),
         file,
         status: error ? "rejected" : "uploading",
         error: error ?? undefined,
@@ -682,8 +763,25 @@ export function Composer({
   }
   /** The same id while the draft is unchanged, so a resend after a lost reply is one message. */
   function requestId(key: string): string {
-    if (requestRef.current?.key !== key) requestRef.current = { key, id: crypto.randomUUID() };
+    if (requestRef.current?.key !== key) requestRef.current = { key, id: newId() };
     return requestRef.current.id;
+  }
+  /** Takes sent text out of the draft and keeps what was typed after it while the server was answering. */
+  function clearSentText(sent: string) {
+    const clear = () => {
+      const { text: current, mentions: currentMentions } = now.current;
+      if (!current.startsWith(sent)) {
+        // Edited in the middle: what is new cannot be told apart, and losing it is worse than leaving it.
+        setNotice("Sent. The changes you made since are still here.");
+        return;
+      }
+      const lead = /^\s*/.exec(current.slice(sent.length))![0].length;
+      const next = replaceDraft(current, currentMentions, 0, sent.length + lead, "");
+      const caret = Math.max(0, (ref.current?.selectionStart ?? 0) - sent.length - lead);
+      apply({ ...next, cursor: caret });
+    };
+    if (composing.current) afterComposition.current = clear;
+    else clear();
   }
   async function runCompact(instructions: string | undefined) {
     if (!onCompact) return;
@@ -695,16 +793,16 @@ export function Composer({
       setNotice(`Compaction guidance can be at most ${COMPACT_INSTRUCTIONS_MAX} characters.`);
       return;
     }
+    const sent = text;
     setSending(true);
     try {
       await onCompact(instructions, requestId(`compact:${instructions ?? ""}`));
       requestRef.current = null;
       if (!mounted.current) return;
       // Only the command text goes; files and skill chips stay for the next message.
-      setText("");
-      setMentions([]);
       setNotice("");
       setPicker(null);
+      clearSentText(sent);
       ref.current?.focus();
     } catch (e) {
       if (mounted.current) setNotice(describeCompactError(e));
@@ -758,19 +856,48 @@ export function Composer({
     else void onSend(text.trim());
     requestRef.current = null;
     if (!mounted.current) return;
-    setText("");
-    setMentions([]);
-    setFiles([]);
-    setSelectedSkills([]);
-    setReplyTo(null);
-    setAttachedLocation(null);
-    filesRef.current = [];
     setNotice("");
     setPicker(null);
+    if (selectedSkills.length) {
+      // The server took a moment to accept it: only what was sent goes.
+      const sentFiles = new Set(files.map((f) => f.key));
+      const sentSkills = new Set(selectedSkills.map((s) => s.id));
+      filesRef.current = filesRef.current.filter((f) => !sentFiles.has(f.key));
+      setFiles(filesRef.current);
+      setSelectedSkills((items) => items.filter((s) => !sentSkills.has(s.id)));
+      setReplyTo((current) => (current === replyTo ? null : current));
+      setAttachedLocation((current) => (current === attachedLocation ? null : current));
+      clearSentText(text);
+    } else {
+      setText("");
+      setMentions([]);
+      setFiles([]);
+      setReplyTo(null);
+      setAttachedLocation(null);
+      filesRef.current = [];
+    }
     ref.current?.focus();
   }
+  /**
+   * The last change of a composition still counts as composing (Chrome sends none after it), so the `/` list, which stays
+   * shut meanwhile, looks at the finished word here.
+   */
+  function onCompositionEnd() {
+    composing.current = false;
+    const waiting = afterComposition.current;
+    afterComposition.current = null;
+    if (waiting) {
+      waiting();
+      return;
+    }
+    const el = ref.current;
+    const slash = el && slashQuery(el.value, el.selectionStart);
+    if (!slash || mentions.some((m) => slash.start < m.end && slash.end > m.start)) return;
+    setPicker({ ...slash, source: "slash" });
+    setActive(null);
+  }
   function pickerKeys(e: KeyboardEvent<HTMLElement>): boolean {
-    if (!picker || e.nativeEvent.isComposing || e.keyCode === 229) return false;
+    if (!picker || isImeKey(e)) return false;
     if (e.key === "Escape") {
       e.preventDefault();
       close();
@@ -799,7 +926,7 @@ export function Composer({
     return false;
   }
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
-    if (pickerKeys(e) || e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (pickerKeys(e) || isImeKey(e)) return;
     if (e.key === "Escape" && !picker && replyTo) {
       e.preventDefault();
       setReplyTo(null);
@@ -1105,6 +1232,10 @@ export function Composer({
           </label>
           <div
             data-focus-ring="box"
+            onCompositionStart={() => {
+              composing.current = true;
+            }}
+            onCompositionEnd={onCompositionEnd}
             className={cn(
               "composer-editor relative row-start-2 min-w-0 self-center transition-[margin,padding] duration-[280ms] ease-[cubic-bezier(.22,1,.36,1)] motion-reduce:transition-none",
               files.length > 0 ? "col-span-full mx-2 pb-11 max-md:pb-13" : "col-start-2",
@@ -1297,7 +1428,7 @@ export function Composer({
                 break;
               }
               next.push({
-                key: crypto.randomUUID(),
+                key: newId(),
                 library: true,
                 file: new File([], a.name, { type: a.mediaType }),
                 attachment: a,

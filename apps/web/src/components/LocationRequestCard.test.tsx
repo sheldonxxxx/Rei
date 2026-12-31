@@ -101,3 +101,22 @@ describe("LocationRequestCard", () => {
     );
   });
 });
+
+describe("LocationRequestCard: when the browser gives no location", () => {
+  it.each([
+    [1, "Location permission was denied."],
+    [2, "Could not get your location."],
+    [3, "Timed out waiting for location."],
+  ])("says why (code %i)", async (code, sentence) => {
+    const error = { code, PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3, message: "" };
+    Object.defineProperty(navigator, "geolocation", {
+      configurable: true,
+      value: { getCurrentPosition: (_ok: unknown, fail: (e: unknown) => void) => fail(error) },
+    });
+    const onResolve = vi.fn();
+    render(<LocationRequestCard request={BASE_REQ} onResolve={onResolve} />);
+    fireEvent.click(screen.getByRole("button", { name: "Share once" }));
+    expect(await screen.findByText(sentence)).toBeTruthy();
+    expect(onResolve).not.toHaveBeenCalled();
+  });
+});

@@ -4,6 +4,7 @@ import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
 import { Input } from "@/components/primitives/input.tsx";
 import { Label } from "@/components/primitives/label.tsx";
+import { isImeKey } from "../lib/ime.ts";
 
 export function KnowledgeTags({
   tags,
@@ -63,7 +64,7 @@ export function KnowledgeTags({
           aria-describedby={error ? `${id}-error` : undefined}
           onChange={(e) => setEntry(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            if (e.key === "Enter" && !isImeKey(e)) {
               e.preventDefault();
               add();
             }

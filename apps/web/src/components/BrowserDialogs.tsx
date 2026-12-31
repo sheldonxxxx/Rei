@@ -3,6 +3,7 @@ import type { LiveServerMessage } from "@rei/protocol";
 import { useId, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Input } from "@/components/primitives/input.tsx";
+import { isImeKey } from "../lib/ime.ts";
 import { NATIVE_CHECK, OPTION_CARD } from "./dialogParts.tsx";
 import { CompactModal, Modal } from "./Modal.tsx";
 
@@ -134,7 +135,7 @@ export function PageDialog({
             type="text"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && onAnswer(true, text)}
+            onKeyDown={(e) => e.key === "Enter" && !isImeKey(e) && onAnswer(true, text)}
           />
         </label>
       )}

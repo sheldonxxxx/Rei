@@ -22,6 +22,7 @@ import { APP_TITLE } from "./lib/brand.ts";
 import { saveComposerDraft } from "./lib/composerDraft.ts";
 import { ConnectorNamesContext } from "./lib/connectors.tsx";
 import { FULL_MODE_KEY, FullModeContext } from "./lib/fullMode.tsx";
+import { newId } from "./lib/id.ts";
 import { startPresence } from "./lib/presence.ts";
 import { useMediaQuery, useRoute } from "./lib/route.ts";
 import { clearSessionFlag, FIRST_TIME_SETUP_SESSION_KEY, useStoredFlag } from "./lib/storage.ts";
@@ -282,7 +283,7 @@ export function Main({
     const target = (await api.createSession({ agentId: agentId || global.defaultAgentId || undefined })).session.id;
     const label = page.title.slice(0, 240);
     const text = `@${label} ${question}`;
-    await api.sendMessage(target, crypto.randomUUID(), text, {
+    await api.sendMessage(target, newId(), text, {
       mentions: [{ kind: "page", id: page.id, label, start: 0, end: label.length + 1 }],
     });
     go(target);
@@ -391,7 +392,7 @@ export function Main({
                 mentions: [],
                 files: [
                   {
-                    key: crypto.randomUUID(),
+                    key: newId(),
                     library: true,
                     file: new File([], file.name, { type: file.mediaType }),
                     attachment: file,
@@ -405,7 +406,7 @@ export function Main({
               const target =
                 sourceSession ??
                 (await api.createSession({ agentId: agentId || global.defaultAgentId || undefined })).session.id;
-              await api.sendMessage(target, crypto.randomUUID(), question, { attachments: [file] });
+              await api.sendMessage(target, newId(), question, { attachments: [file] });
               if (!sourceSession) go(target);
             },
           }}

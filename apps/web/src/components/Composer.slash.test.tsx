@@ -1,6 +1,6 @@
 import type { SessionSkillOption } from "@rei/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import { ApiError } from "../api/client.ts";
 import type { ComposerDraft } from "../lib/composerDraft.ts";
 import { Composer } from "./Composer.tsx";
@@ -419,5 +419,184 @@ describe("/compact", () => {
   it("says the summary is waiting to be placed when it is", () => {
     setup({ compaction: { requestId: "r1", status: "pending_placement" } });
     expect(screen.getByText(/being placed in the conversation/)).toBeTruthy();
+  });
+});
+
+describe("while the server is accepting a message", () => {
+  /** An onSend that answers when told to. */
+  const waiting = () => {
+    let accept!: () => void;
+    let refuse!: (e: Error) => void;
+    const onSend = vi.fn(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          accept = resolve;
+          refuse = reject;
+        }),
+    );
+    return { onSend, accept: () => act(async () => accept()), refuse: (e: Error) => act(async () => refuse(e)) };
+  };
+  const skillDraft = async (input: HTMLTextAreaElement, body: string) => {
+    type(input, "/");
+    fireEvent.click(await screen.findByRole("option", { name: /review/ }));
+    type(input, body);
+  };
+
+  it("keeps what is typed and chosen after Enter for the next message", async () => {
+    const { onSend, accept } = waiting();
+    const { input } = setup({ onSend });
+    await skillDraft(input, "check this");
+    fireEvent.keyDown(input, { key: "Enter" });
+    type(input, "check this\nand then the tests");
+    await accept();
+    expect(input.value).toBe("and then the tests");
+    expect(screen.queryByRole("list", { name: "Skills for this message" })).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSend).toHaveBeenLastCalledWith("and then the tests");
+  });
+
+  it("empties the box when nothing was added, and changes nothing when the server refuses", async () => {
+    const first = waiting();
+    const { input } = setup({ onSend: first.onSend });
+    await skillDraft(input, "check this");
+    fireEvent.keyDown(input, { key: "Enter" });
+    type(input, "check this, please");
+    await first.refuse(new ApiError(409, "skill_unavailable", "Gone."));
+    expect(input.value).toBe("check this, please");
+    expect(screen.getByRole("list", { name: "Skills for this message" })).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    await first.accept();
+    expect(input.value).toBe("");
+  });
+
+  it("leaves a draft that was edited in the middle, and says the message was sent", async () => {
+    const { onSend, accept } = waiting();
+    const { input } = setup({ onSend });
+    await skillDraft(input, "check this");
+    fireEvent.keyDown(input, { key: "Enter" });
+    type(input, "please check this");
+    await accept();
+    expect(input.value).toBe("please check this");
+    expect(screen.getByText("Sent. The changes you made since are still here.")).toBeTruthy();
+  });
+
+  it("does not break off a word an input method has open", async () => {
+    const { onSend, accept } = waiting();
+    const { input } = setup({ onSend });
+    await skillDraft(input, "查一下");
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.compositionStart(input);
+    fireEvent.input(input, { target: { value: "查一下ran" }, isComposing: true });
+    await accept();
+    expect(input.value).toBe("查一下ran"); // still composing: the field is not touched
+    fireEvent.input(input, { target: { value: "查一下然後" }, isComposing: true });
+    fireEvent.compositionEnd(input);
+    expect(input.value).toBe("然後");
+  });
+
+  it("keeps text typed after /compact", async () => {
+    const { onSend: onCompact, accept } = waiting();
+    const { input } = setup({ onCompact });
+    type(input, "/compact keep the plan");
+    fireEvent.click(sendButton());
+    type(input, "/compact keep the plan\nnext question");
+    await accept();
+    expect(input.value).toBe("next question");
+  });
+});
+
+describe("the / list with an input method", () => {
+  it("comes back when the composed word is confirmed", async () => {
+    const { input } = setup();
+    type(input, "/");
+    await screen.findByRole("option", { name: /review/ });
+    // Chrome: every change of a composition, the last one included, counts as composing, and none follows its end.
+    fireEvent.compositionStart(input);
+    fireEvent.input(input, { target: { value: "/rev" }, isComposing: true });
+    fireEvent.compositionEnd(input);
+    expect(await screen.findByRole("option", { name: /review/ })).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("list", { name: "Skills for this message" }).textContent).toContain("review");
+    expect(input.value).toBe("");
+  });
+});
+
+describe("saving the draft", () => {
+  const savedTexts = () => drafts.save.mock.calls.map(([, d]) => d.text);
+
+  it("saves typing once it pauses, and at once when the chat is left or the app is hidden", async () => {
+    vi.stubGlobal("indexedDB", {});
+    const { input } = setup();
+    await waitFor(() => expect(input.disabled).toBe(false));
+    drafts.save.mockClear();
+    for (const text of ["h", "he", "hel", "hell", "hello"]) type(input, text);
+    expect(drafts.save).not.toHaveBeenCalled();
+    await waitFor(() => expect(savedTexts()).toEqual(["hello"]));
+    type(input, "hello there");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(savedTexts()).toEqual(["hello", "hello there"]);
+    type(input, "hello there!");
+    cleanup();
+    expect(savedTexts()).toEqual(["hello", "hello there", "hello there!"]);
+  });
+
+  it("removes a sent draft at once, so it cannot come back", async () => {
+    vi.stubGlobal("indexedDB", {});
+    const { input } = setup();
+    await waitFor(() => expect(input.disabled).toBe(false));
+    type(input, "hello");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(drafts.save).toHaveBeenLastCalledWith("ses1", expect.objectContaining({ text: "", files: [] }));
+    const saves = drafts.save.mock.calls.length;
+    cleanup();
+    expect(drafts.save.mock.calls.length).toBe(saves);
+  });
+
+  const at = (capturedAt: number) => ({
+    latitude: 35.66,
+    longitude: 139.7,
+    accuracyMeters: 20,
+    capturedAt,
+    precision: "fine" as const,
+  });
+  it("keeps an attached location with the draft, but not one from hours ago", async () => {
+    vi.stubGlobal("indexedDB", {});
+    const location = at(Date.now() - 60_000);
+    drafts.load.mockResolvedValue({ text: "near me", mentions: [], files: [], location });
+    const { input, onSend } = setup();
+    await waitFor(() => expect(input.value).toBe("near me"));
+    expect(screen.getByRole("button", { name: "Remove location" })).toBeTruthy();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("near me", { location });
+    cleanup();
+
+    drafts.load.mockResolvedValue({ text: "near me", mentions: [], files: [], location: at(Date.now() - 7_200_000) });
+    setup();
+    expect(await screen.findByText(/more than an hour old/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Remove location" })).toBeNull();
+  });
+});
+
+describe("without a secure context (plain http on the local network)", () => {
+  it("still attaches files, sends with a skill and runs /compact", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    const api = Object.assign(apiOf(), {
+      uploadAttachment: vi.fn().mockResolvedValue({ id: "att1", name: "a.txt", size: 1, mediaType: "text/plain" }),
+    });
+    const { input, onSend, onCompact } = setup({ api });
+    fireEvent.change(screen.getByLabelText("Upload attachments"), {
+      target: { files: [new File(["a"], "a.txt", { type: "text/plain" })] },
+    });
+    expect(await screen.findByText("a.txt")).toBeTruthy();
+    type(input, "/");
+    fireEvent.click(await screen.findByRole("option", { name: /review/ }));
+    type(input, "look");
+    await waitFor(() => expect(sendButton().disabled).toBe(false));
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(onSend).toHaveBeenCalledWith("look", expect.anything(), expect.any(String)));
+    await waitFor(() => expect(input.value).toBe(""));
+    type(input, "/compact now");
+    send();
+    await waitFor(() => expect(onCompact).toHaveBeenCalledWith("now", expect.any(String)));
   });
 });

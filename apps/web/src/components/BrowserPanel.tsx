@@ -10,6 +10,7 @@ import { ApiError, describeError } from "../api/client.ts";
 import { hostOf, normalizeAddress } from "../lib/browser.ts";
 import type { PointerLike } from "../lib/browserInput.ts";
 import { keyUpOf, modifiersOf, PointerMapper, planKeyDown, toPagePoint } from "../lib/browserInput.ts";
+import { isImeKey } from "../lib/ime.ts";
 import type { LiveStatus } from "../stream/browserLive.ts";
 import { useBrowserLive } from "../stream/browserLive.ts";
 import { PageDialog, SelectPicker } from "./BrowserDialogs.tsx";
@@ -198,6 +199,12 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
     down.current.clear();
   };
   const composing = useRef(false);
+  // Losing control removes the capture field, so a word being composed or a key held down then never reports its end.
+  useEffect(() => {
+    void canControl;
+    composing.current = false;
+    down.current.clear();
+  }, [canControl]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     const plan = planKeyDown({
@@ -342,7 +349,7 @@ export function BrowserPanel({ id, api, session, startSignal, onClose, layout = 
         id={id}
         aria-labelledby={`${id}-h`}
         data-layout={layout}
-        onKeyDown={(e) => e.key === "Escape" && onClose()}
+        onKeyDown={(e) => e.key === "Escape" && !isImeKey(e) && onClose()}
       >
         <div className={cn(PANEL_HEAD, focus && "gap-2.5 pt-[calc(8px+var(--safe-t))] pr-3.5 pl-4.5")}>
           <div className="browser-title flex min-w-0 flex-1 flex-col">

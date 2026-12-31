@@ -346,4 +346,17 @@ describe("MemoryPage: the index", () => {
     await screen.findByText(/^Off/);
     expect((screen.getByRole("button", { name: "Rebuild" }) as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it("keeps a new line when Escape or Enter only closes the input method's word", async () => {
+    const addMemoryLine = vi.fn();
+    setup({ addMemoryLine });
+    fireEvent.click(await screen.findByRole("button", { name: "Add a line to About you" }));
+    const field = screen.getByRole("textbox", { name: "New line for About you" }) as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "喜歡茶" } });
+    fireEvent.keyDown(field, { key: "Escape", isComposing: true });
+    fireEvent.keyDown(field, { key: "Enter", keyCode: 229 });
+    expect(field.isConnected).toBe(true);
+    expect(field.value).toBe("喜歡茶");
+    expect(addMemoryLine).not.toHaveBeenCalled();
+  });
 });

@@ -19,6 +19,7 @@ import {
   matchesCatalogUrl,
 } from "../lib/connector-catalog.ts";
 import { newId } from "../lib/id.ts";
+import { isImeKey } from "../lib/ime.ts";
 import { CONNECTORS_PATH, connectorHref, navigate as goRoute, pluginHref } from "../lib/route.ts";
 import { ConnectorMarketplace } from "./ConnectorMarketplace.tsx";
 import { CopyButton } from "./CopyButton.tsx";
@@ -892,7 +893,7 @@ export function ConnectorDetail({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key !== "Escape") return;
+                  if (e.key !== "Escape" || isImeKey(e)) return;
                   setName(connector.name);
                   setEditingName(false);
                 }}

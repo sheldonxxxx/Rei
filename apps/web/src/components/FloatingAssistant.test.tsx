@@ -174,6 +174,30 @@ describe("FloatingAssistant: the card", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
+  it("keeps typed text while it is folded, and hands it over when it goes away", () => {
+    const onLeave = vi.fn();
+    const { view, onSend } = setup({ onLeave });
+    const line = () => screen.getByLabelText("Message Dot") as HTMLInputElement;
+    fireEvent.change(line(), { target: { value: "also book a car" } });
+    fireEvent.click(screen.getByRole("button", { name: /Minimize/ }));
+    expect(screen.queryByLabelText("Message Dot")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Open Dot/ }));
+    expect(line().value).toBe("also book a car");
+    expect(onLeave).not.toHaveBeenCalled();
+    view.unmount();
+    expect(onLeave).toHaveBeenCalledWith("also book a car", null);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("hands over nothing once the text was sent", () => {
+    const onLeave = vi.fn();
+    const { view } = setup({ onLeave });
+    fireEvent.change(screen.getByLabelText("Message Dot"), { target: { value: "hi" } });
+    fireEvent.keyDown(screen.getByLabelText("Message Dot"), { key: "Enter" });
+    view.unmount();
+    expect(onLeave).not.toHaveBeenCalled();
+  });
+
   it("offers Retry for a send that failed", () => {
     const onRetry = vi.fn();
     const failed = {

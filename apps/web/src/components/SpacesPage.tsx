@@ -1,5 +1,5 @@
 import type { Agent, SpaceBlueprintSummary, SpaceSummary } from "@rei/protocol";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
 import { Checkbox } from "@/components/primitives/checkbox.tsx";
@@ -12,6 +12,7 @@ import { TagInput } from "@/components/primitives/tag-input.tsx";
 import { Textarea } from "@/components/primitives/textarea.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
+import { isImeKey } from "../lib/ime.ts";
 import { navigate, spaceHref } from "../lib/route.ts";
 import { ago } from "../lib/time.ts";
 import { BackButton } from "./BackButton.tsx";
@@ -73,6 +74,7 @@ export function SpacesPage({
   const [newAgentId, setNewAgentId] = useState("");
   const [newAllowCdn, setNewAllowCdn] = useState(false);
   const [creating, setCreating] = useState(false);
+  const creatingNow = useRef(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
   const [trashed, setTrashed] = useState<SpaceSummary[]>([]);
@@ -165,10 +167,12 @@ export function SpacesPage({
   }
 
   async function createSpace() {
+    if (creatingNow.current) return; // a second Enter or click while the first is on its way
     if (!newTitle.trim()) {
       setCreateError("Enter a title.");
       return;
     }
+    creatingNow.current = true;
     setCreating(true);
     setCreateError(null);
     try {
@@ -195,6 +199,7 @@ export function SpacesPage({
     } catch (e) {
       setCreateError(describeError(e));
     } finally {
+      creatingNow.current = false;
       setCreating(false);
     }
   }
@@ -587,7 +592,7 @@ export function SpacesPage({
               value={newTitle}
               onChange={(e) => setNewTitle(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void createSpace();
+                if (e.key === "Enter" && !isImeKey(e)) void createSpace();
               }}
             />
           </Field>

@@ -1,6 +1,6 @@
 import type { Agent, ReiConversationViewV2, Session } from "@rei/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
 import { ApiError } from "../api/client.ts";
 import { FullModeContext } from "../lib/fullMode.tsx";
@@ -220,6 +220,87 @@ describe("ChatView", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
     await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
     expect(sendMessage.mock.calls[1]![1]).toBe(sendMessage.mock.calls[0]![1]);
+  });
+
+  describe("a message that was not sent", () => {
+    const empty = (es: FakeEventSource) =>
+      act(() => es.emit({ type: "snapshot", cursor: "1", session: session(), messages: [], runs: [] }, "1"));
+    const input = () => screen.getByLabelText("Message") as HTMLTextAreaElement;
+    const sendText = (text: string, key: Partial<KeyboardEvent> = {}) => {
+      fireEvent.change(input(), { target: { value: text } });
+      fireEvent.keyDown(input(), { key: "Enter", ...key });
+    };
+    const offline = () => vi.fn().mockRejectedValue(new ApiError(0, "network_error", ""));
+
+    it("is still there after the app was closed, and goes out with the same requestId", async () => {
+      const first = offline();
+      empty(setup({ sendMessage: first }));
+      sendText("remember the milk");
+      await screen.findByRole("button", { name: "Retry" });
+      cleanup();
+      sessionStorage.clear(); // the tab is gone
+
+      const second = vi.fn().mockResolvedValue({ messageId: "u1", runId: "r1" });
+      const es = setup({ sendMessage: second });
+      empty(es);
+      expect(screen.getByText("remember the milk")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(second).toHaveBeenCalledTimes(1));
+      expect(second.mock.calls[0]![1]).toBe(first.mock.calls[0]![1]);
+      await act(async () => {});
+      expect(localStorage.length).toBe(0); // the server has it now
+    });
+
+    it("can be taken back into the composer, or discarded", async () => {
+      empty(setup({ sendMessage: offline() }));
+      sendText("fix my typo");
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      expect(input().value).toBe("fix my typo");
+      expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+      sendText("fixed");
+      await screen.findByRole("button", { name: "Discard" });
+      // Another draft in the way: the message stays where it is, and the composer says why.
+      fireEvent.change(input(), { target: { value: "something else" } });
+      fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+      expect(input().value).toBe("something else");
+      expect(screen.getByText("Finish or clear your current draft first.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+      expect(screen.queryByText("fixed")).toBeNull();
+      expect(localStorage.length).toBe(0);
+    });
+
+    it("is retried with its location and the way it was meant to join a running reply", async () => {
+      Object.defineProperty(navigator, "geolocation", {
+        configurable: true,
+        value: {
+          getCurrentPosition: (ok: PositionCallback) =>
+            ok({
+              coords: { latitude: 35.66, longitude: 139.7, accuracy: 20 },
+              timestamp: 1700000001000,
+            } as GeolocationPosition),
+        },
+      });
+      const sendMessage = offline().mockRejectedValueOnce(new ApiError(0, "network_error", ""));
+      const es = setup({ sendMessage, getConnectors: vi.fn().mockResolvedValue({ connectors: [] }) });
+      act(() =>
+        es.emit(
+          { type: "snapshot", cursor: "1", session: session({ status: "running" }), messages: [], runs: [] },
+          "1",
+        ),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Add attachments and context" }));
+      fireEvent.click(await screen.findByRole("option", { name: /Attach current location/ }));
+      await screen.findByRole("button", { name: "Remove location" });
+      sendText("coffee near me", { ctrlKey: true });
+      const retry = await screen.findByRole("button", { name: "Retry" });
+      expect(within(screen.getByRole("log")).getByText("Location · ~20m")).toBeTruthy();
+      fireEvent.click(retry);
+      await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+      const [first, second] = sendMessage.mock.calls;
+      expect(second![3].location).toEqual(first![3].location);
+      expect(second![3].location.latitude).toBe(35.66);
+      expect(second![4]).toEqual({ whenBusy: "queue" });
+    });
   });
 
   describe("skills and /compact", () => {
@@ -1041,6 +1122,18 @@ describe("ChatView: expanded browser and the floating assistant", () => {
     expect(floating()).toBeNull();
     expect(localStorage.getItem("rei:browser-expanded")).toBe("0");
     expect(FakeWebSocket.all).toHaveLength(1);
+  });
+
+  it("text left in the card joins the chat's draft when the chat comes back", () => {
+    localStorage.setItem("rei:browser-expanded", "1");
+    const es = setup();
+    open(es, withBrowser(), chat);
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "first" } });
+    fireEvent.click(screen.getByRole("button", { name: "Browser" }));
+    fireEvent.change(within(floating()!).getByLabelText("Message Dot"), { target: { value: "second" } });
+    fireEvent.click(within(panel()).getByRole("button", { name: "Show chat" }));
+    expect(floating()).toBeNull();
+    expect((screen.getByLabelText("Message") as HTMLTextAreaElement).value).toBe("first\nsecond");
   });
 
   it("starts expanded when this device chose that before, and Show chat on the browser leaves expanded mode", () => {
