@@ -52,9 +52,9 @@ export interface ToolPolicy {
   browserBatchTyping?: (args: JsonObject) => boolean;
   /**
    * The call uses the owner's browser on a linked device (ADR 0033 decision 9): the device it names, or an error when it
-   * names none that is lending its browser now; undefined for Rei's own browser. Refused in trigger runs; otherwise
-   * asks once per chat (connector `browser`, operation `device`, destination the device id), never in YOLO, before
-   * the call's own decision.
+   * names none that is lending its browser now; undefined for Rei's own browser. Asks once per chat (connector
+   * `browser`, operation `device`, destination the device id) in Strict and Standard, never in YOLO, before the call's
+   * own decision. Trigger runs follow the same rule and can allow a specific device via the trigger's allow list.
    */
   deviceBrowser?: (args: JsonObject) => { deviceId: string } | { error: string } | undefined;
   /** Strict can approve private browser typing for a site in this chat. */
@@ -311,6 +311,7 @@ export function evaluateTool(
   args: JsonObject,
   facts?: unknown,
   grantValid?: (grant: Grant) => boolean,
+  triggerAllow?: { tool: string; allow: readonly TriggerAllow[] },
 ): ToolEvaluation {
   let destination: string | null = null;
   try {
@@ -388,10 +389,12 @@ export function evaluateTool(
       decision: { kind: "deny", reason } as const,
     });
     if ("error" in device) return deny(device.error);
-    if (session.origin === "trigger") return deny(DEVICE_BROWSER_IN_TRIGGER);
     const deviceKey = { ...key, operation: "device", destination: device.deviceId, sessionOnly: true };
     const deviceGrant = profile === "yolo" ? undefined : approvals.findGrant(deviceKey);
-    if (profile !== "yolo" && !(deviceGrant && (grantValid?.(deviceGrant) ?? true)))
+    const allowedByTrigger =
+      session.origin === "trigger" &&
+      triggerAllow?.allow.some((a) => a.tool === triggerAllow.tool && a.destination === device.deviceId) === true;
+    if (profile !== "yolo" && !(deviceGrant && (grantValid?.(deviceGrant) ?? true)) && !allowedByTrigger)
       return {
         actionClass,
         connector,
@@ -470,9 +473,6 @@ const deviceApproved = (approved: ApprovalRow, evaluated: ToolEvaluation): boole
   approved.operation === "device" &&
   evaluated.device !== undefined &&
   approved.destination === evaluated.device;
-
-export const DEVICE_BROWSER_IN_TRIGGER =
-  "a trigger's run cannot use the owner's browser on a device. Use Rei's own browser (browser_open without on).";
 
 /** What an allow entry of a trigger can never cover. */
 const NEVER_ALLOWED: readonly ActionClass[] = ["irreversible", "credentials", "configure"];
@@ -748,6 +748,8 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
         canonicalJson(JSON.parse(current.taint)) !== canonicalJson(saved.taintAfter)
       )
         throw new Error(STALE);
+      const triggerAllowList =
+        current.origin === "trigger" && current.trigger_id ? deps.triggerAllow?.(current.trigger_id) : undefined;
       const evaluation = evaluateTool(
         approvals,
         { ...current, taint: JSON.stringify(saved.taintBefore) },
@@ -755,6 +757,7 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
         args,
         facts,
         authority.grantValid,
+        triggerAllowList ? { tool: name, allow: triggerAllowList } : undefined,
       );
       if (saved.via === "profile") {
         if (evaluation.decision.kind !== "allow" || evaluation.decision.via !== "profile") throw new Error(STALE);
@@ -1010,7 +1013,17 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
               }
             }
             const authority = await authorizationFor(binding, current, tool, policyArgs, facts);
-            const evaluated = evaluateTool(approvals, current, tool, policyArgs, facts, authority.grantValid);
+            const triggerId = current.origin === "trigger" ? current.trigger_id : null;
+            const triggerAllowList = triggerId ? deps.triggerAllow?.(triggerId) : undefined;
+            const evaluated = evaluateTool(
+              approvals,
+              current,
+              tool,
+              policyArgs,
+              facts,
+              authority.grantValid,
+              triggerAllowList ? { tool: policyName, allow: triggerAllowList } : undefined,
+            );
             const { actionClass, connector, destination, operation, taint, grant } = evaluated;
             const readTaint = (): readonly TaintLabel[] =>
               typeof tool.taint === "function" ? tool.taint(policyArgs, facts) : (tool.taint ?? ["external"]);
@@ -1060,15 +1073,21 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
             if (resumeId && decision.kind === "ask" && approved && deviceApproved(approved, evaluated))
               decision = { kind: "allow", via: "grant" };
             // A trigger's run: its allow list counts like a grant (it is what the user approved for this trigger).
-            const triggerId = current.origin === "trigger" ? current.trigger_id : null;
             let allowed = false;
             const mcpPolicy = tool.mcpPolicy?.(facts);
             const triggerMayAuthorize = !mcpPolicy && !tool.approvalOnce && !evaluated.outside;
-            if (decision.kind === "ask" && triggerId && triggerMayAuthorize) {
-              const list = deps.triggerAllow?.(triggerId);
+            const deviceAsk = connector === "browser" && operation === "device";
+            if (decision.kind === "ask" && triggerId && triggerMayAuthorize && !deviceAsk) {
               if (
-                list &&
-                allowMatches(list, policyName, actionClass, destination, taint, tool.allowNeedsDestination === true)
+                triggerAllowList &&
+                allowMatches(
+                  triggerAllowList,
+                  policyName,
+                  actionClass,
+                  destination,
+                  taint,
+                  tool.allowNeedsDestination === true,
+                )
               ) {
                 allowed = true;
                 decision = { kind: "allow", via: "grant" };
