@@ -6,7 +6,10 @@ export interface SpacePinSchedule {
   days?: number[];
   /** Start time of day in 24-hour "HH:MM" format. */
   startTime?: string;
-  /** End time of day in 24-hour "HH:MM" format. When earlier than startTime, wraps midnight. */
+  /**
+   * End time of day in 24-hour "HH:MM" format. When it is not later than startTime, the window runs into the next day
+   * and belongs to the day it starts on (the same time means a full 24 hours).
+   */
   endTime?: string;
   /** Inclusive start date in "YYYY-MM-DD". */
   startDate?: string;
@@ -129,6 +132,11 @@ function toMinutes(hhmm: string): number {
   return h! * 60 + m!;
 }
 
+/** The calendar day before a "YYYY-MM-DD" day. */
+function dayBefore(ymd: string): string {
+  return new Date(Date.parse(`${ymd}T00:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+}
+
 /** Returns true when a Space without a schedule OR within its scheduled pin window should appear pinned. */
 export function isPinScheduleActive(
   scheduleJson: string | null | undefined,
@@ -157,24 +165,24 @@ export function isPinScheduleActive(
   const ymd = `${byType.get("year")}-${byType.get("month")}-${byType.get("day")}`;
   const minuteNow = Number(byType.get("hour")) * 60 + Number(byType.get("minute"));
 
-  if (schedule.startDate && ymd < schedule.startDate) return false;
-  if (schedule.endDate && ymd > schedule.endDate) return false;
-  if (schedule.days && schedule.days.length > 0 && !schedule.days.includes(weekday)) return false;
-
-  if (schedule.startTime && schedule.endTime) {
-    const start = toMinutes(schedule.startTime);
-    const end = toMinutes(schedule.endTime);
-    if (start <= end) {
-      if (minuteNow < start || minuteNow >= end) return false;
-    } else {
-      // Overnight window (e.g. 22:00 -> 06:00).
-      if (minuteNow < start && minuteNow >= end) return false;
-    }
-  } else if (schedule.startTime) {
-    if (minuteNow < toMinutes(schedule.startTime)) return false;
-  } else if (schedule.endTime) {
-    if (minuteNow >= toMinutes(schedule.endTime)) return false;
+  const start = schedule.startTime ? toMinutes(schedule.startTime) : undefined;
+  const end = schedule.endTime ? toMinutes(schedule.endTime) : undefined;
+  let day = weekday;
+  let date = ymd;
+  if (start !== undefined && end !== undefined && end <= start) {
+    // An overnight window (22:00 to 06:00). The hours after midnight are still the night that began the day before, so
+    // the days and dates are tested against that day.
+    if (minuteNow < end) {
+      day = (weekday + 6) % 7;
+      date = dayBefore(ymd);
+    } else if (minuteNow < start) return false;
+  } else {
+    if (start !== undefined && minuteNow < start) return false;
+    if (end !== undefined && minuteNow >= end) return false;
   }
 
+  if (schedule.startDate && date < schedule.startDate) return false;
+  if (schedule.endDate && date > schedule.endDate) return false;
+  if (schedule.days && schedule.days.length > 0 && !schedule.days.includes(day)) return false;
   return true;
 }

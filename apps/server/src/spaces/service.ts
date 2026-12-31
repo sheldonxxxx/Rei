@@ -95,11 +95,13 @@ interface SpaceRevisionRow {
   components_json: string | null;
   data_model_json: string | null;
   canvas_html: string | null;
+  /** The written summary a Canvas had at this revision; null when Rei made it from the data. */
+  fallback_text: string | null;
   created_at: number;
 }
 
 /** The columns that hold a revision's full copy of the Space. */
-type SnapshotColumn = "components_json" | "data_model_json" | "canvas_html";
+type SnapshotColumn = "components_json" | "data_model_json" | "canvas_html" | "fallback_text";
 
 interface SpaceFeedRow {
   id: string;
@@ -200,6 +202,31 @@ function normalizeTags(raw: readonly string[] | undefined): string[] {
     if (out.length > SPACE_TAGS_MAX) throw new Invalid(`A Space may have at most ${SPACE_TAGS_MAX} tags.`);
   }
   return out;
+}
+
+/** Whether Rei made this Canvas summary from the title and data. One the agent wrote is kept until it writes another. */
+function fallbackIsGenerated(row: Pick<SpaceRow, "title" | "description" | "fallback_text">): boolean {
+  const head = [row.title, row.description.trim()].filter(Boolean).join("\n\n");
+  if (!row.fallback_text.startsWith(head)) return false;
+  const rest = row.fallback_text.slice(head.length);
+  return rest === "" || rest.startsWith("\n\n{\n");
+}
+
+/** What a revision keeps of a Canvas's summary: a written one. A made one is made again from the restored data. */
+function writtenFallback(row: Pick<SpaceRow, "title" | "description" | "fallback_text" | "view_kind">): string | null {
+  return row.view_kind === "canvas" && !fallbackIsGenerated(row) ? row.fallback_text : null;
+}
+
+/** A Canvas's next summary: the one given, else the written one it has, else one made from the title and data. */
+function nextCanvasFallback(
+  row: Pick<SpaceRow, "title" | "description" | "fallback_text" | "view_kind">,
+  given: string | undefined,
+  title: string,
+  description: string,
+  dataModel: SurfaceDataModel,
+): string {
+  const written = row.view_kind === "canvas" && !fallbackIsGenerated(row) ? row.fallback_text : undefined;
+  return normalizeCanvasFallback(given?.trim() ? given : written, title, description, dataModel);
 }
 
 function defaultBlankCanvasHtml(title: string): string {
@@ -454,7 +481,7 @@ export class SpaceService {
     const cutoff = headRevision - SURFACE_LIMITS.revisionsKept;
     if (cutoff <= 0) return;
     this.#db.run(
-      "UPDATE space_revisions SET components_json = NULL, data_model_json = NULL, canvas_html = NULL WHERE space_id = ? AND revision <= ?",
+      "UPDATE space_revisions SET components_json = NULL, data_model_json = NULL, canvas_html = NULL, fallback_text = NULL WHERE space_id = ? AND revision <= ?",
       spaceId,
       cutoff,
     );
@@ -746,8 +773,9 @@ export class SpaceService {
       this.#db.run(
         `INSERT INTO space_revisions (
           space_id, revision, actor_kind, actor_id, session_id, run_id, tool_call_id,
-          had_outside_content, summary, changed_paths_json, components_json, data_model_json, canvas_html, created_at
-        ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?)`,
+          had_outside_content, summary, changed_paths_json, components_json, data_model_json, canvas_html,
+          fallback_text, created_at
+        ) VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)`,
         id,
         input.context.actorKind,
         input.context.actorId,
@@ -759,6 +787,7 @@ export class SpaceService {
         componentsJson,
         dataModelJson,
         canvasHtml,
+        writtenFallback({ title, description, fallback_text: fallback, view_kind: viewKind }),
         now,
       );
       this.#reindexFts({
@@ -778,6 +807,13 @@ export class SpaceService {
     const detail = this.#store.tx(() => {
       const row = this.liveRow(id);
       if (!row) throw notFound("Space not found.");
+      if (row.status === "archived" && input.status !== "active") {
+        throw new HttpError(
+          409,
+          "space_archived",
+          'This Space is archived and read-only. Set status to "active" in the same update to change it.',
+        );
+      }
       if (input.baseRevision !== row.revision) {
         throw new SpaceConflictError(row.revision, this.#toDetail(row));
       }
@@ -813,13 +849,7 @@ export class SpaceService {
           nextCanvasHtml = defaultBlankCanvasHtml(nextTitle);
         }
         validateCanvasDataModel(nextData);
-        nextFallback = normalizeCanvasFallback(
-          input.fallback ??
-            (input.title === undefined && input.dataOps && !input.canvasHtml ? row.fallback_text : undefined),
-          nextTitle,
-          nextDescription,
-          nextData,
-        );
+        nextFallback = nextCanvasFallback(row, input.fallback, nextTitle, nextDescription, nextData);
       } else {
         const errors = validateSpaceA2ui(id, nextComponents, nextData);
         if (errors.length > 0) throw new SpaceValidationError(errors);
@@ -874,8 +904,9 @@ export class SpaceService {
       this.#db.run(
         `INSERT INTO space_revisions (
           space_id, revision, actor_kind, actor_id, session_id, run_id, tool_call_id,
-          had_outside_content, summary, changed_paths_json, components_json, data_model_json, canvas_html, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          had_outside_content, summary, changed_paths_json, components_json, data_model_json, canvas_html,
+          fallback_text, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         nextRevision,
         input.context.actorKind,
@@ -889,6 +920,12 @@ export class SpaceService {
         componentsJson,
         dataModelJson,
         nextCanvasHtml,
+        writtenFallback({
+          title: nextTitle,
+          description: nextDescription,
+          fallback_text: nextFallback,
+          view_kind: nextViewKind,
+        }),
         now,
       );
       this.#pruneOldRevisionSnapshots(id, nextRevision);
@@ -937,11 +974,20 @@ export class SpaceService {
         validateCanvasDataModel(nextData);
       }
 
+      const dataModelJson = JSON.stringify(nextData);
+      // An edit that changes nothing (a Canvas that saves the same value on every update) is not a revision: each one
+      // would push an older revision out of the history.
+      if (dataModelJson === JSON.stringify(currentData)) {
+        this.saveRequest(id, "mutate", req.requestId, { revision: row.revision });
+        return undefined;
+      }
+
       const nextFallback =
-        row.view_kind === "canvas" ? row.fallback_text : surfaceFallback(row.title, components, nextData);
+        row.view_kind === "canvas"
+          ? nextCanvasFallback(row, undefined, row.title, row.description, nextData)
+          : surfaceFallback(row.title, components, nextData);
       const nextRevision = row.revision + 1;
       const now = this.#now();
-      const dataModelJson = JSON.stringify(nextData);
       const summary = `${req.op} ${req.path}`;
 
       this.#db.run(
@@ -958,8 +1004,9 @@ export class SpaceService {
       this.#db.run(
         `INSERT INTO space_revisions (
           space_id, revision, actor_kind, actor_id, session_id, run_id, tool_call_id,
-          had_outside_content, summary, changed_paths_json, components_json, data_model_json, canvas_html, created_at
-        ) VALUES (?, ?, 'user', NULL, NULL, NULL, NULL, 0, ?, ?, ?, ?, ?, ?)`,
+          had_outside_content, summary, changed_paths_json, components_json, data_model_json, canvas_html,
+          fallback_text, created_at
+        ) VALUES (?, ?, 'user', NULL, NULL, NULL, NULL, 0, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         nextRevision,
         summary,
@@ -967,6 +1014,7 @@ export class SpaceService {
         row.components_json,
         dataModelJson,
         row.canvas_html,
+        writtenFallback({ ...row, fallback_text: nextFallback }),
         now,
       );
       this.#pruneOldRevisionSnapshots(id, nextRevision);
@@ -981,6 +1029,7 @@ export class SpaceService {
       this.saveRequest(id, "mutate", req.requestId, { revision: nextRevision });
       return this.get(id);
     });
+    if (!detail) return this.get(id);
     this.#emit(id);
     return detail;
   }
@@ -1008,15 +1057,24 @@ export class SpaceService {
       const components = JSON.parse(row.components_json) as A2uiComponent[];
       const dataModel = JSON.parse(row.data_model_json) as SurfaceDataModel;
       const nextFallback =
-        nextTitle !== row.title && row.view_kind === "a2ui"
-          ? surfaceFallback(nextTitle, components, dataModel)
-          : row.fallback_text;
+        row.view_kind === "canvas"
+          ? nextCanvasFallback(row, undefined, nextTitle, nextDesc, dataModel)
+          : nextTitle !== row.title
+            ? surfaceFallback(nextTitle, components, dataModel)
+            : row.fallback_text;
+      // The paired chat is a chat with one agent, so another agent starts another one.
+      const pairedSession = row.paired_session_id
+        ? this.#db.get<{ agent_id: string }>("SELECT agent_id FROM sessions WHERE id = ?", row.paired_session_id)
+        : undefined;
+      const keepsSession =
+        nextPairedAgent === row.paired_agent_id ||
+        pairedSession?.agent_id === (nextPairedAgent ?? this.#store.agents.companion().agentId);
       const tagsJson = JSON.stringify(nextTags);
 
       this.#db.run(
         `UPDATE spaces SET
           title = ?, description = ?, tags_json = ?, status = ?, pinned = ?,
-          pin_schedule_json = ?, paired_agent_id = ?, canvas_allow_cdn = ?, fallback_text = ?, updated_at = ?
+          pin_schedule_json = ?, paired_agent_id = ?, paired_session_id = ?, canvas_allow_cdn = ?, fallback_text = ?, updated_at = ?
         WHERE id = ?`,
         nextTitle,
         nextDesc,
@@ -1025,6 +1083,7 @@ export class SpaceService {
         nextPinned,
         nextSchedule,
         nextPairedAgent,
+        keepsSession ? row.paired_session_id : null,
         nextAllowCdn,
         nextFallback,
         now,
@@ -1093,7 +1152,7 @@ export class SpaceService {
       const nextViewKind: SpaceViewKind = target.canvas_html !== null ? "canvas" : "a2ui";
       const fallback =
         nextViewKind === "canvas"
-          ? normalizeCanvasFallback(undefined, row.title, row.description, dataModel)
+          ? nextCanvasFallback(row, target.fallback_text ?? undefined, row.title, row.description, dataModel)
           : surfaceFallback(row.title, components, dataModel);
       const nextRevision = row.revision + 1;
       const now = this.#now();
@@ -1116,8 +1175,9 @@ export class SpaceService {
       this.#db.run(
         `INSERT INTO space_revisions (
           space_id, revision, actor_kind, actor_id, session_id, run_id, tool_call_id,
-          had_outside_content, summary, changed_paths_json, components_json, data_model_json, canvas_html, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '["/"]', ?, ?, ?, ?)`,
+          had_outside_content, summary, changed_paths_json, components_json, data_model_json, canvas_html,
+          fallback_text, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '["/"]', ?, ?, ?, ?, ?)`,
         id,
         nextRevision,
         context.actorKind,
@@ -1130,6 +1190,7 @@ export class SpaceService {
         target.components_json,
         target.data_model_json,
         target.canvas_html,
+        writtenFallback({ ...row, fallback_text: fallback, view_kind: nextViewKind }),
         now,
       );
       this.#pruneOldRevisionSnapshots(id, nextRevision);

@@ -217,6 +217,18 @@ typealias ReiFile = CanvasBridgeMessage.File
 typealias ReiMutate = CanvasBridgeMessage.Mutate
 typealias ReiAction = CanvasBridgeMessage.Action
 
+/** How long after a touch or key press in a Canvas it may start the agent; the page's own bridge uses the same time. */
+const val CanvasActionTouchMs = 5_000L
+
+/**
+ * Whether a `rei:action` may start the agent now: only just after the reader used the Canvas. The page's bridge checks
+ * this too; this is the check the page's own code cannot go around. Two kinds of input never reach the WebView as a
+ * touch or key, so there only the bridge's check counts ([usedOtherwise]): the on-screen keyboard open for a field in
+ * the Canvas, and an accessibility service such as TalkBack, which presses buttons itself.
+ */
+internal fun canvasActionAllowed(nowMs: Long, lastTouchMs: Long?, usedOtherwise: Boolean): Boolean =
+    usedOtherwise || (lastTouchMs != null && nowMs - lastTouchMs in 0..CanvasActionTouchMs)
+
 private val CanvasBridgeJson = Json
 
 /**

@@ -1,6 +1,6 @@
 import type { Agent, SpaceDetail, SpaceSummary } from "@rei/protocol";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
+import { act, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
 import { SPACES_TRASH_ROUTE, SpacesPage } from "./SpacesPage.tsx";
 
@@ -186,5 +186,60 @@ describe("SpacesPage", () => {
         }),
       ),
     );
+  });
+
+  const page = (api: object, spaceId: string | null = null) => (
+    <SpacesPage
+      api={api as Api}
+      spaceId={spaceId}
+      rev={0}
+      changedSpaceId={null}
+      agents={[agent()]}
+      defaultAgentId="a1"
+      onUnauthorized={() => {}}
+      onNavigateSession={() => {}}
+      onBack={() => {}}
+    />
+  );
+
+  it("searches once typing pauses, keeps the list meanwhile, and shows only the newest search's answer", async () => {
+    const answers = new Map<string, (titles: string[]) => void>();
+    const listSpaces = vi.fn(({ q }: { q?: string }) => {
+      if (!q) return Promise.resolve({ spaces: [summary("spc_1", "Everything")], trashedCount: 0 });
+      return new Promise((resolve) =>
+        answers.set(q, (titles) => resolve({ spaces: titles.map((t) => summary(t, t)), trashedCount: 0 })),
+      );
+    });
+    render(page({ listSpaces, spaceTags: async () => ({ tags: [] }) }));
+    await screen.findByText("Everything");
+    const type = (value: string) => fireEvent.change(screen.getByLabelText("Search Spaces"), { target: { value } });
+    for (const value of ["k", "ky", "kyo"]) type(value);
+    await waitFor(() => expect(answers.has("kyo")).toBe(true));
+    expect(listSpaces).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Everything")).toBeTruthy();
+
+    type("osaka");
+    await waitFor(() => expect(answers.has("osaka")).toBe(true));
+    await act(async () => answers.get("osaka")!(["Osaka weekend"]));
+    await act(async () => answers.get("kyo")!(["Kyoto trip"]));
+    expect(screen.getByText("Osaka weekend")).toBeTruthy();
+    expect(screen.queryByText("Kyoto trip")).toBeNull();
+  });
+
+  it("never shows one Space under another's address", async () => {
+    let answerFirst: (v: { space: SpaceDetail }) => void = () => {};
+    const getSpace = vi.fn((id: string) =>
+      id === "spc_1"
+        ? new Promise((resolve) => {
+            answerFirst = resolve;
+          })
+        : Promise.resolve({ space: detail(summary("spc_2", "Second Space")) }),
+    );
+    const { rerender } = render(page({ getSpace }, "spc_1"));
+    rerender(page({ getSpace }, "spc_2"));
+    await screen.findByText("Second Space");
+    await act(async () => answerFirst({ space: detail(summary("spc_1", "First Space")) }));
+    expect(screen.getByText("Second Space")).toBeTruthy();
+    expect(screen.queryByText("First Space")).toBeNull();
   });
 });

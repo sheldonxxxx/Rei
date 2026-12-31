@@ -2646,6 +2646,7 @@
     <string name="spaces_canvas_error_file_too_large">Library file exceeds 15 MiB Canvas bridge limit.</string>
     <string name="spaces_canvas_error_invalid_mutate">Invalid mutate operation.</string>
     <string name="spaces_canvas_error_action_name">Action name is required.</string>
+    <string name="spaces_canvas_error_action_touch">Rei starts the agent only just after a click or tap in this Canvas.</string>
     <string name="spaces_canvas_error_mutate_failed">Mutation failed.</string>
     <string name="spaces_canvas_error_action_failed">Action dispatch failed.</string>
     <string name="spaces_canvas_error_file_failed">Failed to load Library file.</string>

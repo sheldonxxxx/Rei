@@ -244,6 +244,13 @@ function buildCanvasFileDomScript(): string {
   }`;
 }
 
+/** How long after a click, tap or key press in a Canvas it may start the agent (as long as browsers allow a pop-up). */
+export const CANVAS_ACTION_CLICK_MS = 5_000;
+
+/**
+ * `window.rei` inside a Canvas. It runs before any of the Canvas's own code, which is what makes the click rule hold:
+ * it watches the real input events itself, and in the web app it hands actions over on a channel that only it holds.
+ */
 function buildBridgeScript(nonce: string, readOnly: boolean): string {
   const serializedNonce = safeJsonScript(nonce);
   const ro = readOnly ? "true" : "false";
@@ -289,12 +296,30 @@ function buildBridgeScript(nonce: string, readOnly: boolean): string {
     window.parent.postMessage({ type: "rei:error", nonce: NONCE, message: msg }, "*");
   }
 
-  function callHost(type, payload) {
+  function callHost(type, payload, send) {
     return new Promise(function(resolve, reject) {
       var callId = "c_" + (++seq);
       pending.set(callId, { resolve: resolve, reject: reject });
-      window.parent.postMessage(Object.assign({ type: type, nonce: NONCE, callId: callId }, payload || {}), "*");
+      var message = Object.assign({ type: type, nonce: NONCE, callId: callId }, payload || {});
+      if (send) send(message);
+      else window.parent.postMessage(message, "*");
     });
+  }
+
+  var clock = performance.now.bind(performance);
+  var usedAt = -Infinity;
+  ["pointerup", "click", "keydown"].forEach(function(type) {
+    window.addEventListener(type, function(ev) {
+      if (ev.isTrusted !== true || ev.key === "Escape" || ev.key === "Tab") return;
+      usedAt = clock();
+    }, true);
+  });
+  // The phone and Mac apps show this page on its own (it is the top window) and take actions like any other message.
+  var sendAction = null;
+  if (window.top !== window) {
+    var channel = new MessageChannel();
+    sendAction = channel.port1.postMessage.bind(channel.port1);
+    window.parent.postMessage({ type: "rei:bridge", nonce: NONCE }, "*", [channel.port2]);
   }
 
   window.addEventListener("message", function(ev) {
@@ -352,7 +377,11 @@ function buildBridgeScript(nonce: string, readOnly: boolean): string {
     },
     action: function(name, context) {
       if (READ_ONLY) return Promise.reject(new Error("This Space is archived and read-only."));
-      return callHost("rei:action", { name: name, context: context || {} });
+      if (clock() - usedAt > ${CANVAS_ACTION_CLICK_MS}) {
+        return Promise.reject(new Error("Rei starts the agent only just after a click or tap in this Canvas."));
+      }
+      usedAt = -Infinity; // one click starts the agent once
+      return callHost("rei:action", { name: name, context: context || {} }, sendAction);
     },
     openLink: function(url) {
       window.parent.postMessage({ type: "rei:open-link", nonce: NONCE, url: String(url || "") }, "*");

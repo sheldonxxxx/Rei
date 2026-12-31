@@ -5,12 +5,15 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityManager
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
@@ -22,6 +25,7 @@ import android.webkit.WebViewClient
 import androidx.core.view.NestedScrollingChild3
 import androidx.core.view.NestedScrollingChildHelper
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -229,6 +233,7 @@ fun SpaceCanvasView(
             invalidMutate = stringResource(R.string.spaces_canvas_error_invalid_mutate),
             mutateFailed = stringResource(R.string.spaces_canvas_error_mutate_failed),
             actionName = stringResource(R.string.spaces_canvas_error_action_name),
+            actionTouch = stringResource(R.string.spaces_canvas_error_action_touch),
             actionFailed = stringResource(R.string.spaces_canvas_error_action_failed),
         ),
         onMutate = onMutate,
@@ -382,6 +387,7 @@ private data class CanvasStrings(
     val invalidMutate: String,
     val mutateFailed: String,
     val actionName: String,
+    val actionTouch: String,
     val actionFailed: String,
 )
 
@@ -428,6 +434,27 @@ internal class ZoomableCanvasWebView(
     private var lastRawY = 0f
     private var webViewCancelled = false
     private var startedWebViewRootScroll = false
+
+    /** When the reader last tapped, dragged or pressed a key in the Canvas itself (uptime), or null. */
+    var lastUsedAt: Long? = null
+        private set
+
+    /** One touch starts the agent once. */
+    fun spendUse() {
+        lastUsedAt = null
+    }
+
+    /** Whether the reader may be using the Canvas without touches or keys: see [canvasActionAllowed]. */
+    fun isUsedOtherwise(): Boolean =
+        (hasFocus() && ViewCompat.getRootWindowInsets(this)?.isVisible(WindowInsetsCompat.Type.ime()) == true) ||
+            context.getSystemService(AccessibilityManager::class.java)?.isEnabled == true
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode != KeyEvent.KEYCODE_BACK) {
+            lastUsedAt = SystemClock.uptimeMillis()
+        }
+        return super.dispatchKeyEvent(event)
+    }
 
     init {
         isNestedScrollingEnabled = true
@@ -659,6 +686,7 @@ internal class ZoomableCanvasWebView(
                     resetTouchState()
                     true
                 } else {
+                    lastUsedAt = SystemClock.uptimeMillis()
                     val handled = super.onTouchEvent(event)
                     resetTouchState()
                     handled
@@ -703,7 +731,7 @@ private class CanvasHost(
     private var scaledOnce = false
     @Volatile private var destroyed = false
 
-    val webView: WebView = createWebView(context)
+    val webView: ZoomableCanvasWebView = createWebView(context)
 
     fun pushTheme() {
         send(canvasThemeMessage(nonce, bindings.value.darkTheme))
@@ -775,7 +803,7 @@ private class CanvasHost(
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun createWebView(context: Context): WebView {
+    private fun createWebView(context: Context): ZoomableCanvasWebView {
         val view = ZoomableCanvasWebView(
             context = context,
             isZoomed = { zoomRatio > 1.02f },
@@ -1006,6 +1034,11 @@ private class CanvasHost(
             send(canvasReplyMessage(nonce, message.callId, ok = false, error = current.strings.archivedReadOnly))
             return
         }
+        if (!canvasActionAllowed(SystemClock.uptimeMillis(), webView.lastUsedAt, webView.isUsedOtherwise())) {
+            send(canvasReplyMessage(nonce, message.callId, ok = false, error = current.strings.actionTouch))
+            return
+        }
+        webView.spendUse()
         val action = canvasActionPayload(name, message.context)
         scope.launch {
             try {

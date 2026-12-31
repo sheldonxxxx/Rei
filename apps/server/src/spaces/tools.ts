@@ -485,7 +485,7 @@ export function createSpaceWriteExtension(deps: SpaceToolsDeps): Extension {
         components: opt(COMPONENTS_PARAM),
         canvasHtml: opt(
           str({
-            description: `Self-contained HTML/CSS/JS fragment or document when viewKind="canvas". Reads/writes dataModel via window.rei. Curated CDN hosts (${SPACE_CANVAS_CDN_ORIGINS.join(", ")}) require user opt-in per Space.`,
+            description: `Self-contained HTML/CSS/JS fragment or document when viewKind="canvas". Reads/writes dataModel via window.rei; window.rei.action (starts the agent) works only just after a click or tap in the Canvas. Curated CDN hosts (${SPACE_CANVAS_CDN_ORIGINS.join(", ")}) require user opt-in per Space.`,
           }),
         ),
         fallback: opt(str({ description: "Optional plain-text/Markdown summary for Canvas search & text views." })),
@@ -548,7 +548,7 @@ export function createSpaceWriteExtension(deps: SpaceToolsDeps): Extension {
       name: "space_update",
       callers: MODEL_AND_SCRIPTS,
       description:
-        "Update an accessible Space against baseRevision. Prefer dataOps (set, toggle, append, remove by JSON Pointer) over replacing components, canvasHtml, or the entire dataModel.",
+        'Update an accessible Space against baseRevision (an archived one only with status "active"). Prefer dataOps (set, toggle, append, remove by JSON Pointer) over replacing components, canvasHtml, or the entire dataModel.',
       parameters: obj({
         spaceId: str(),
         baseRevision: int({ minimum: 1 }),

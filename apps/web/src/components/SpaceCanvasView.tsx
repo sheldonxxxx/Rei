@@ -135,8 +135,11 @@ export function SpaceCanvasView({
     onOpenFile,
   };
 
+  // A new page in the frame starts afresh: the last one's error, and the text shown instead of it, are over.
   useEffect(() => {
-    if (bridgeNonce) setRuntimeError(null);
+    if (!bridgeNonce) return;
+    setRuntimeError(null);
+    setShowFallback(false);
   }, [bridgeNonce]);
 
   useEffect(() => {
@@ -164,11 +167,52 @@ export function SpaceCanvasView({
   }, [bridgeNonce]);
 
   useEffect(() => {
+    // The channel of the page now in the frame. The bridge sends it before any of the Canvas's code runs, so only the
+    // first one a frame sends is the bridge's.
+    let bridge: { win: Window; port: MessagePort } | null = null;
+    const reply = (callId: string, answer: { ok: true; result: unknown } | { ok: false; error: string }) =>
+      sendBridgeMessage(iframeRef.current, bridgeNonce, { type: "rei:reply", callId, ...answer });
+
+    const onAction = async (data: unknown) => {
+      const msg = data as Record<string, unknown> | null;
+      if (msg?.type !== "rei:action" || typeof msg.callId !== "string") return;
+      const callId = msg.callId;
+      const name = typeof msg.name === "string" ? msg.name.trim() : "";
+      if (!name) return reply(callId, { ok: false, error: "Action name is required." });
+      const context =
+        msg.context && typeof msg.context === "object" && !Array.isArray(msg.context)
+          ? (msg.context as Record<string, unknown>)
+          : {};
+      try {
+        await latestRef.current.onAction(name, context);
+        reply(callId, { ok: true, result: { ok: true } });
+      } catch (err) {
+        reply(callId, { ok: false, error: err instanceof Error ? err.message : "Action dispatch failed." });
+      }
+    };
+
     const onMessage = async (event: MessageEvent) => {
       const win = iframeRef.current?.contentWindow;
       if (!win || event.source !== win) return;
       const msg = event.data as Record<string, unknown> | null;
       if (!msg || typeof msg !== "object" || msg.nonce !== bridgeNonce) return;
+
+      if (msg.type === "rei:bridge") {
+        const port = event.ports[0];
+        if (!port) return;
+        if (bridge?.win === win) {
+          port.onmessage = (ev) =>
+            reply(String((ev.data as Record<string, unknown> | null)?.callId ?? ""), {
+              ok: false,
+              error: "This Canvas loaded itself again. Open the Space again to use its actions.",
+            });
+          return;
+        }
+        bridge?.port.close();
+        bridge = { win, port };
+        port.onmessage = (ev) => void onAction(ev.data);
+        return;
+      }
 
       if (msg.type === "rei:ready") {
         const theme = readHostTheme();
@@ -312,44 +356,10 @@ export function SpaceCanvasView({
         return;
       }
 
-      if (msg.type === "rei:action") {
-        const callId = typeof msg.callId === "string" ? msg.callId : "";
-        const name = typeof msg.name === "string" ? msg.name.trim() : "";
-        if (!name) {
-          if (callId) {
-            sendBridgeMessage(iframeRef.current, bridgeNonce, {
-              type: "rei:reply",
-              callId,
-              ok: false,
-              error: "Action name is required.",
-            });
-          }
-          return;
-        }
-        const context =
-          msg.context && typeof msg.context === "object" && !Array.isArray(msg.context)
-            ? (msg.context as Record<string, unknown>)
-            : {};
-        try {
-          await latestRef.current.onAction(name, context);
-          if (callId) {
-            sendBridgeMessage(iframeRef.current, bridgeNonce, {
-              type: "rei:reply",
-              callId,
-              ok: true,
-              result: { ok: true },
-            });
-          }
-        } catch (err) {
-          if (callId) {
-            sendBridgeMessage(iframeRef.current, bridgeNonce, {
-              type: "rei:reply",
-              callId,
-              ok: false,
-              error: err instanceof Error ? err.message : "Action dispatch failed.",
-            });
-          }
-        }
+      // Actions come over the bridge's own channel, which it uses only just after a click or tap in the Canvas. One
+      // posted here is the Canvas's own code going round that.
+      if (msg.type === "rei:action" && typeof msg.callId === "string") {
+        reply(msg.callId, { ok: false, error: "Rei starts the agent only just after a click or tap in this Canvas." });
       }
     };
 
@@ -357,7 +367,10 @@ export function SpaceCanvasView({
       void onMessage(ev);
     };
     window.addEventListener("message", listener);
-    return () => window.removeEventListener("message", listener);
+    return () => {
+      window.removeEventListener("message", listener);
+      bridge?.port.close();
+    };
   }, [bridgeNonce]);
 
   return (
@@ -371,7 +384,15 @@ export function SpaceCanvasView({
               <Button type="button" size="xs" variant="outline" onClick={() => setShowFallback((v) => !v)}>
                 {showFallback ? "Hide fallback" : "Show text fallback"}
               </Button>
-              <Button type="button" size="xs" variant="ghost" onClick={() => setRuntimeError(null)}>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => {
+                  setRuntimeError(null);
+                  setShowFallback(false);
+                }}
+              >
                 Dismiss
               </Button>
             </div>

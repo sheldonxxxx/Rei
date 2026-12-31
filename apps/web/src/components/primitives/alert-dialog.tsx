@@ -6,6 +6,7 @@ import * as React from "react";
 
 import { Button } from "@/components/primitives/button";
 import { DIALOG_SHEET } from "@/components/primitives/dialog";
+import { RememberOpener } from "@/components/primitives/dialog-opener.tsx";
 
 function AlertDialog({ ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />;
@@ -33,14 +34,13 @@ function AlertDialogContent({
   className,
   onCloseAutoFocus,
   size = "default",
+  children,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
   size?: "default" | "sm";
 }) {
-  // These dialogs are conditionally mounted, often without a Radix Trigger. Keep their actual opener for focus return.
-  const [opener] = React.useState(() =>
-    document.activeElement instanceof HTMLElement ? document.activeElement : null,
-  );
+  // These dialogs often have no Radix Trigger. Keep their actual opener for focus return.
+  const opener = React.useRef<HTMLElement | null>(null);
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
@@ -48,9 +48,9 @@ function AlertDialogContent({
         data-slot="alert-dialog-content"
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event);
-          if (!event.defaultPrevented && opener?.isConnected) {
+          if (!event.defaultPrevented && opener.current?.isConnected) {
             event.preventDefault();
-            opener.focus();
+            opener.current.focus();
           }
         }}
         aria-modal="true"
@@ -61,7 +61,10 @@ function AlertDialogContent({
           className,
         )}
         {...props}
-      />
+      >
+        <RememberOpener into={opener} />
+        {children}
+      </AlertDialogPrimitive.Content>
     </AlertDialogPortal>
   );
 }

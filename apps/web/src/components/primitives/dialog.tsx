@@ -3,6 +3,7 @@ import { XIcon } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import * as React from "react";
 import { Button } from "@/components/primitives/button";
+import { RememberOpener } from "@/components/primitives/dialog-opener.tsx";
 import { Tip } from "@/components/Tip.tsx";
 
 /** Below 768px a dialog is a sheet at the bottom of the screen: full width, square bottom corners, clear of the home bar. */
@@ -56,10 +57,8 @@ function DialogContent({
   fallbackFocus?: React.RefObject<HTMLElement | null>;
   size?: keyof typeof DIALOG_SIZES;
 }) {
-  // These dialogs are conditionally mounted, often without a Radix Trigger. Keep their actual opener for focus return.
-  const [opener] = React.useState(() =>
-    document.activeElement instanceof HTMLElement ? document.activeElement : null,
-  );
+  // These dialogs often have no Radix Trigger. Keep their actual opener for focus return.
+  const opener = React.useRef<HTMLElement | null>(null);
   return (
     <DialogPortal>
       <DialogOverlay />
@@ -67,7 +66,7 @@ function DialogContent({
         data-slot="dialog-content"
         onCloseAutoFocus={(event) => {
           onCloseAutoFocus?.(event);
-          const target = opener?.isConnected ? opener : fallbackFocus?.current;
+          const target = opener.current?.isConnected ? opener.current : fallbackFocus?.current;
           if (!event.defaultPrevented && target?.isConnected) {
             event.preventDefault();
             target.focus();
@@ -82,6 +81,7 @@ function DialogContent({
         )}
         {...props}
       >
+        <RememberOpener into={opener} />
         {children}
         {showCloseButton && (
           <Tip label="Close" side="bottom">

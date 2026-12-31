@@ -32,6 +32,9 @@ function isArrayIndex(segment: string): boolean {
   return /^(0|[1-9]\d*)$/.test(segment);
 }
 
+/** Whether a missing parent of this segment is a list: one starts at its first item, and "2026" is a name. */
+const startsList = (segment: string) => segment === "0" || segment === "-";
+
 function setAt(root: SurfaceDataModel, segments: string[], value: unknown): SurfaceDataModel {
   if (segments.length === 0) {
     if (!isObject(value)) throw new Invalid('Setting "/" requires a JSON object.');
@@ -48,13 +51,13 @@ function setAt(root: SurfaceDataModel, segments: string[], value: unknown): Surf
       if (idx > cur.length) throw new Invalid(`Array index ${idx} out of bounds.`);
       const existing = cur[idx];
       if (!isObject(existing) && !Array.isArray(existing)) {
-        cur[idx] = isArrayIndex(childKey) ? [] : {};
+        cur[idx] = startsList(childKey) ? [] : {};
       }
       cur = cur[idx] as Record<string, unknown> | unknown[];
     } else {
       const existing = cur[key];
       if (!isObject(existing) && !Array.isArray(existing)) {
-        cur[key] = isArrayIndex(childKey) ? [] : {};
+        cur[key] = startsList(childKey) ? [] : {};
       }
       cur = cur[key] as Record<string, unknown> | unknown[];
     }

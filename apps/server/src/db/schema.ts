@@ -1605,6 +1605,12 @@ function addTakeoverDeviceId(db: Db): void {
   if (!columns.has("device_id")) db.exec("ALTER TABLE takeovers ADD COLUMN device_id TEXT");
 }
 
+/** A revision of a Canvas keeps the summary its agent wrote, so restoring it brings the summary back too. */
+function addSpaceRevisionFallback(db: Db): void {
+  const columns = new Set(db.all<{ name: string }>("PRAGMA table_info(space_revisions)").map((c) => c.name));
+  if (!columns.has("fallback_text")) db.exec("ALTER TABLE space_revisions ADD COLUMN fallback_text TEXT");
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   { id: 1, name: "additive steps of releases 0.2.0 to 0.3.1 at version 20", up: applyVersion20Steps },
   { id: 2, name: "worker delegation cannot be turned off", up: retireDelegationOff },
@@ -1613,6 +1619,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { id: 5, name: "waits between the tries of a failing Space feed", up: addSpaceFeedBackoff },
   { id: 6, name: "device location requests", up: addLocationRequests },
   { id: 7, name: "linked device owning a takeover", up: addTakeoverDeviceId },
+  { id: 8, name: "the written summary of a Canvas revision", up: addSpaceRevisionFallback },
 ];
 
 /**

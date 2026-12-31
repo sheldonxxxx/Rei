@@ -9,7 +9,7 @@ import {
   type A2uiComponent,
   componentEvalContexts,
   type EvalContext,
-  failingChecks,
+  failingInside,
   resolveContext,
   resolveText,
   SURFACE_LIMITS,
@@ -24,7 +24,7 @@ import type { Clock } from "../util/clock.ts";
 import { HttpError, notFound } from "../util/errors.ts";
 import { sameContext } from "./context.ts";
 import { pushCapped, type SurfaceRecord, SurfacesDoc } from "./model.ts";
-import { actionValidator, childRefs } from "./validate.ts";
+import { actionValidator } from "./validate.ts";
 
 const context = BACKGROUND_CONTEXT;
 const MAX_TEXT = 4_000;
@@ -36,24 +36,6 @@ export interface SurfaceActionDeps {
   trees: TreeManager;
   commands: ConversationCommands;
   clock: Clock;
-}
-
-/** Components inside a component's subtree (templates included), the component itself first. */
-function subtree(components: readonly A2uiComponent[], rootId: string): A2uiComponent[] {
-  const byId = new Map(components.map((c) => [c.id, c]));
-  const out: A2uiComponent[] = [];
-  const seen = new Set<string>();
-  const stack = [rootId];
-  while (stack.length) {
-    const id = stack.pop() as string;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const c = byId.get(id);
-    if (!c) continue;
-    out.push(c);
-    stack.push(...childRefs(c).reverse());
-  }
-  return out;
 }
 
 /** The visible label of a component (a Button's child text), for the message the action writes. */
@@ -181,11 +163,12 @@ export class SurfaceActions {
     const matched = candidates.filter((ctx) => sameContext(resolveContext(event.context, ctx), action.context));
     if (matched.length === 0)
       return refuse("rejected", 400, "bad_action", "The action's values do not match its data model.");
-    const scope = subtree(surface.components, source.id);
     let evalCtx: EvalContext | undefined;
     let firstFailures: string[] = [];
     for (const candidate of matched) {
-      const failures = scope.flatMap((c) => failingChecks(c as Json, candidate).map((m) => `${c.id}: ${m}`));
+      const failures = failingInside(surface.components, source.id, candidate).flatMap((c) =>
+        c.messages.map((m) => `${c.id}: ${m}`),
+      );
       if (failures.length === 0) {
         evalCtx = candidate;
         break;

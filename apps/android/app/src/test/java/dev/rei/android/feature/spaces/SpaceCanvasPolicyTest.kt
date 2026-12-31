@@ -686,4 +686,13 @@ class SpaceCanvasPolicyTest {
             enqueuePendingCanvasExternalUrl("https://first.example/", "https://second.example/"),
         )
     }
+
+    @Test
+    fun aCanvasStartsTheAgentOnlyJustAfterItWasUsed() {
+        assertFalse(canvasActionAllowed(nowMs = 1_000, lastTouchMs = null, usedOtherwise = false))
+        assertTrue(canvasActionAllowed(nowMs = 1_000, lastTouchMs = 1_000, usedOtherwise = false))
+        assertTrue(canvasActionAllowed(nowMs = 6_000, lastTouchMs = 1_000, usedOtherwise = false))
+        assertFalse(canvasActionAllowed(nowMs = 6_001, lastTouchMs = 1_000, usedOtherwise = false))
+        assertTrue(canvasActionAllowed(nowMs = 60_000, lastTouchMs = null, usedOtherwise = true))
+    }
 }

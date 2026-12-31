@@ -137,12 +137,36 @@ describe("SpaceCanvasView", () => {
       // Valid mutate & action
       await act(async () => {
         postFromIframe({ type: "rei:mutate", nonce, callId: "c1", op: "set", path: "/count", value: 5 });
-        postFromIframe({ type: "rei:action", nonce, callId: "c2", name: "recalc", context: { count: 5 } });
       });
       await waitFor(() =>
         expect(onMutate).toHaveBeenCalledWith({ op: "set", path: "/count", value: 5, clearPath: undefined }),
       );
-      expect(onAction).toHaveBeenCalledWith("recalc", { count: 5 });
+
+      // An action counts only on the channel the page's bridge sent first; one posted by the page's own code, or on a
+      // channel of its own, starts nothing.
+      const [bridge, own] = [new MessageChannel(), new MessageChannel()];
+      const sendPort = (port: MessagePort) =>
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { type: "rei:bridge", nonce },
+            source: contentWin as unknown as MessageEventSource,
+            ports: [port],
+          }),
+        );
+      const action = { type: "rei:action", nonce, name: "recalc", context: { count: 5 } };
+      sendPort(bridge.port2);
+      sendPort(own.port2);
+      await act(async () => {
+        postFromIframe({ ...action, callId: "posted" });
+        own.port1.postMessage({ ...action, callId: "own" });
+      });
+      const refused = (callId: string) => expect.objectContaining({ type: "rei:reply", callId, ok: false });
+      await waitFor(() => expect(contentWin.postMessage).toHaveBeenCalledWith(refused("own"), "*"));
+      expect(contentWin.postMessage).toHaveBeenCalledWith(refused("posted"), "*");
+      expect(onAction).not.toHaveBeenCalled();
+      bridge.port1.postMessage({ ...action, callId: "c2" });
+      await waitFor(() => expect(onAction).toHaveBeenCalledWith("recalc", { count: 5 }));
+      for (const port of [bridge.port1, own.port1]) port.close();
 
       // openLink filters unsafe schemes and routes internal links
       await act(async () => {
@@ -241,5 +265,40 @@ describe("SpaceCanvasView", () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it("shows the page again after the text, on Dismiss and when the agent has changed the Canvas", async () => {
+    const view = (canvasHtml: string) => (
+      <SpaceCanvasView
+        space={canvasSpace()}
+        canvasHtml={canvasHtml}
+        dataModel={{}}
+        fallback="Text instead"
+        onMutate={async () => 3}
+        onAction={async () => {}}
+        onNavigateSpace={() => {}}
+        onNavigatePage={() => {}}
+      />
+    );
+    const { rerender } = render(view("<p>broken</p>"));
+    const fail = async () => {
+      const iframe = screen.getByTitle("Budget Calculator") as HTMLIFrameElement;
+      const contentWin = { postMessage: vi.fn() } as unknown as Window;
+      Object.defineProperty(iframe, "contentWindow", { value: contentWin, configurable: true });
+      const data = { type: "rei:error", nonce: extractNonce(iframe.getAttribute("src") ?? ""), message: "boom" };
+      await act(async () => {
+        window.dispatchEvent(new MessageEvent("message", { data, source: contentWin as MessageEventSource }));
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Show text fallback" }));
+      expect(screen.queryByTitle("Budget Calculator")).toBeNull();
+    };
+    await fail();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.getByTitle("Budget Calculator")).toBeTruthy();
+
+    await fail();
+    rerender(view("<p>fixed</p>"));
+    expect(screen.getByTitle("Budget Calculator")).toBeTruthy();
+    expect(screen.queryByText("Text instead")).toBeNull();
   });
 });

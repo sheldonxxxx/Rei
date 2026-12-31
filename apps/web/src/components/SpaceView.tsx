@@ -15,7 +15,7 @@ import {
   type SurfaceActionRequest,
   validatePinScheduleJson,
 } from "@rei/protocol";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Badge } from "@/components/primitives/badge.tsx";
 import { Button } from "@/components/primitives/button.tsx";
 import { Checkbox } from "@/components/primitives/checkbox.tsx";
@@ -37,6 +37,7 @@ import { ApiError, describeError } from "../api/client.ts";
 import { newId } from "../lib/id.ts";
 import { libraryHref, versionAttachment } from "../lib/library.ts";
 import { knowledgeHref, navigate, sessionHref, spaceHref } from "../lib/route.ts";
+import { SpaceEdits } from "../lib/spaceEdits.ts";
 import { ago } from "../lib/time.ts";
 import { BackButton } from "./BackButton.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
@@ -48,7 +49,7 @@ import { InlineEditTitle } from "./InlineEditTitle.tsx";
 import { Modal } from "./Modal.tsx";
 import { SpaceCanvasView } from "./SpaceCanvasView.tsx";
 import { SpaceFloatingChat } from "./SpaceFloatingChat.tsx";
-import { SurfaceContext } from "./surface/context.tsx";
+import { SurfaceContext, type SurfaceContextValue } from "./surface/context.tsx";
 import { SurfaceView } from "./surface/SurfaceView.tsx";
 import { Tip } from "./Tip.tsx";
 import { WorkspaceHeader } from "./WorkspaceHeader.tsx";
@@ -64,6 +65,10 @@ export interface SpaceViewProps {
   onNavigateSession: (sessionId: string | null) => void;
   onSpacesChanged?: () => void;
 }
+
+/** Whether one answer about a Space is as new as another. Renaming or pinning changes only `updatedAt`. */
+const isAtLeast = ({ space: a }: SpaceDetail, { space: b }: SpaceDetail) =>
+  a.revision > b.revision || (a.revision === b.revision && a.updatedAt >= b.updatedAt);
 
 export function SpaceView({
   api,
@@ -83,10 +88,12 @@ export function SpaceView({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [inspectRev, setInspectRev] = useState<SpaceRevision | null>(null);
   const [restoringRev, setRestoringRev] = useState<number | null>(null);
+  const [historyError, setHistoryError] = useState<string | null>(null);
 
   const [accessOpen, setAccessOpen] = useState(false);
   const [accessEntries, setAccessEntries] = useState<SpaceAccessEntry[] | null>(null);
   const [accessBusy, setAccessBusy] = useState<string | null>(null);
+  const [accessError, setAccessError] = useState<string | null>(null);
 
   const [feedsOpen, setFeedsOpen] = useState(false);
   const [connectors, setConnectors] = useState<Connector[]>([]);
@@ -100,6 +107,8 @@ export function SpaceView({
   const [feedAgentId, setFeedAgentId] = useState("");
   const [feedBusy, setFeedBusy] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
+  const [feedRowBusy, setFeedRowBusy] = useState<string | null>(null);
+  const [feedRowError, setFeedRowError] = useState<{ id: string; text: string } | null>(null);
 
   const [sourceOpen, setSourceOpen] = useState(false);
   const [copiedSource, setCopiedSource] = useState(false);
@@ -135,18 +144,35 @@ export function SpaceView({
   const metaEndDateId = useId();
   const feedPromptId = useId();
 
+  const detailRef = useRef<SpaceDetail | null>(null);
+  detailRef.current = detail;
+  const loadSeq = useRef(0);
+
+  /** Takes an answer from the server, unless the one on screen is newer: answers can arrive out of order. */
+  const show = useCallback((next: SpaceDetail) => {
+    if (detailRef.current && !isAtLeast(next, detailRef.current)) return;
+    detailRef.current = next;
+    setDetail(next);
+  }, []);
+
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    const before = detailRef.current;
     setError(null);
     try {
-      const res = await api.getSpace(spaceId);
-      setDetail(res.space);
-      if (res.space.space.pairedSessionId) setChatSessionId(res.space.space.pairedSessionId);
+      const { space: next } = await api.getSpace(spaceId);
+      if (seq !== loadSeq.current) return;
+      // Nothing else arrived meanwhile: take it as it is, even an older revision (a restored backup).
+      if (detailRef.current === before) detailRef.current = null;
+      show(next);
+      if (next.space.pairedSessionId || next.space.pairedAgentId !== before?.space.pairedAgentId)
+        setChatSessionId(next.space.pairedSessionId);
     } catch (e) {
-      setError(describeError(e));
+      if (seq === loadSeq.current) setError(describeError(e));
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
-  }, [api, spaceId]);
+  }, [api, spaceId, show]);
 
   useEffect(() => {
     setLoading(true);
@@ -161,11 +187,12 @@ export function SpaceView({
   }, [rev, changedSpaceId, spaceId, load]);
 
   const loadAccess = useCallback(async () => {
+    setAccessError(null);
     try {
       const res = await api.getSpaceAccess(spaceId);
       setAccessEntries(res.agents);
     } catch (e) {
-      setError(describeError(e));
+      setAccessError(describeError(e));
     }
   }, [api, spaceId]);
 
@@ -218,7 +245,7 @@ export function SpaceView({
     if (!detail) return;
     try {
       const res = await api.updateSpace(detail.space.id, { title: next });
-      setDetail(res.space);
+      show(res.space);
       onSpacesChanged?.();
     } catch (e) {
       setError(describeError(e));
@@ -229,7 +256,7 @@ export function SpaceView({
     if (!detail) return;
     try {
       const res = await api.updateSpace(detail.space.id, { pinned: !detail.space.pinned });
-      setDetail(res.space);
+      show(res.space);
       onSpacesChanged?.();
     } catch (e) {
       setError(describeError(e));
@@ -241,7 +268,7 @@ export function SpaceView({
     const next = detail.space.status === "archived" ? "active" : "archived";
     try {
       const res = await api.updateSpace(detail.space.id, { status: next });
-      setDetail(res.space);
+      show(res.space);
       onSpacesChanged?.();
     } catch (e) {
       setError(describeError(e));
@@ -252,29 +279,35 @@ export function SpaceView({
     if (!detail) return;
     try {
       const res = await api.markSpaceViewed(detail.space.id);
-      setDetail(res.space);
+      show(res.space);
       onSpacesChanged?.();
     } catch (e) {
       setError(describeError(e));
     }
   }
 
-  async function handleMutate(op: SpaceDataOp) {
-    if (!detail) return;
+  const edits = useRef(new SpaceEdits());
+
+  /** Saves one direct edit after the ones before it, and returns the Space's new revision. */
+  async function saveEdit(op: SpaceDataOp): Promise<number> {
+    if (!detail) throw new Error("Space not loaded.");
+    const id = detail.space.id;
     try {
-      const res = await api.mutateSpace(detail.space.id, {
-        requestId: newId(),
-        baseRevision: detail.space.revision,
-        ...op,
+      const saved = await edits.current.run(detail.space.revision, op, async (baseRevision) => {
+        const { space } = await api.mutateSpace(id, { requestId: newId(), baseRevision, ...op });
+        show(space);
+        return space.space.revision;
       });
-      setDetail(res.space);
       onSpacesChanged?.();
+      return saved;
     } catch (e) {
-      if (e instanceof ApiError && e.code === "stale_revision") {
-        await load();
-      }
+      if (e instanceof ApiError && e.code === "stale_revision") await load();
       throw e;
     }
+  }
+
+  async function handleMutate(op: SpaceDataOp) {
+    await saveEdit(op);
   }
 
   async function handleAction(_surface: Surface, req: SurfaceActionRequest) {
@@ -303,25 +336,12 @@ export function SpaceView({
     value?: unknown;
     clearPath?: string;
   }): Promise<number> {
-    if (!detail) throw new Error("Space not loaded.");
-    try {
-      const res = await api.mutateSpace(detail.space.id, {
-        requestId: newId(),
-        baseRevision: detail.space.revision,
-        op: input.op,
-        path: input.path,
-        ...(input.value !== undefined ? { value: input.value } : {}),
-        ...(input.clearPath !== undefined ? { clearPath: input.clearPath } : {}),
-      });
-      setDetail(res.space);
-      onSpacesChanged?.();
-      return res.space.space.revision;
-    } catch (e) {
-      if (e instanceof ApiError && e.code === "stale_revision") {
-        await load();
-      }
-      throw e;
-    }
+    return saveEdit({
+      op: input.op,
+      path: input.path,
+      ...(input.value !== undefined ? { value: input.value } : {}),
+      ...(input.clearPath !== undefined ? { clearPath: input.clearPath } : {}),
+    });
   }
 
   async function handleCanvasAction(name: string, context: Record<string, unknown> = {}): Promise<void> {
@@ -358,7 +378,7 @@ export function SpaceView({
     setCdnBusy(true);
     try {
       const res = await api.updateSpace(detail.space.id, { canvasAllowCdn: true });
-      setDetail(res.space);
+      show(res.space);
       onSpacesChanged?.();
     } catch (e) {
       setError(describeError(e));
@@ -372,24 +392,26 @@ export function SpaceView({
       setInspectRev(revRow);
       return;
     }
+    setHistoryError(null);
     try {
       const res = await api.getSpaceRevision(spaceId, revRow.revision);
       setInspectRev(res.revision);
     } catch (e) {
-      setError(describeError(e));
+      setHistoryError(describeError(e));
     }
   }
 
   async function restoreRevision(revision: number) {
     if (!detail) return;
     setRestoringRev(revision);
+    setHistoryError(null);
     try {
       const res = await api.restoreSpaceRevision(detail.space.id, revision);
-      setDetail(res.space);
+      show(res.space);
       setInspectRev(null);
       onSpacesChanged?.();
     } catch (e) {
-      setError(describeError(e));
+      setHistoryError(describeError(e));
     } finally {
       setRestoringRev(null);
     }
@@ -398,13 +420,14 @@ export function SpaceView({
   async function toggleAgentAccess(entry: SpaceAccessEntry, allow: boolean) {
     if (!detail) return;
     setAccessBusy(entry.agentId);
+    setAccessError(null);
     try {
       const res = await api.updateSpaceAccess(detail.space.id, {
         updates: [{ agentId: entry.agentId, allow }],
       });
       setAccessEntries(res.agents);
     } catch (e) {
-      setError(describeError(e));
+      setAccessError(describeError(e));
     } finally {
       setAccessBusy(null);
     }
@@ -454,6 +477,25 @@ export function SpaceView({
     }
   }
 
+  function openHistory() {
+    setHistoryError(null);
+    setHistoryOpen(true);
+  }
+
+  /** Refreshes or removes one feed, and says on its row when that did not work. */
+  async function onFeed(feedId: string, act: "refresh" | "remove") {
+    setFeedRowBusy(feedId);
+    setFeedRowError(null);
+    try {
+      await (act === "refresh" ? api.refreshSpaceFeed(spaceId, feedId) : api.deleteSpaceFeed(spaceId, feedId));
+      await load();
+    } catch (e) {
+      setFeedRowError({ id: feedId, text: describeError(e) });
+    } finally {
+      setFeedRowBusy(null);
+    }
+  }
+
   function buildPinScheduleJsonDraft(): string | null {
     const schedule: SpacePinSchedule = {};
     if (pinDaysDraft.length > 0) schedule.days = [...pinDaysDraft].sort((a, b) => a - b);
@@ -479,7 +521,8 @@ export function SpaceView({
         pinScheduleJson,
         ...(detail.space.viewKind === "canvas" ? { canvasAllowCdn: allowCdnDraft } : {}),
       });
-      setDetail(res.space);
+      show(res.space);
+      setChatSessionId(res.space.space.pairedSessionId);
       setMetaOpen(false);
       onSpacesChanged?.();
     } catch (e) {
@@ -565,6 +608,26 @@ export function SpaceView({
     [api],
   );
 
+  // Read again when the Space changes (the agent may have edited the page too), not each time something here is drawn.
+  const revision = detail?.space.revision;
+  const loadKnowledgePage = useCallback(
+    (pageId: string) => {
+      void revision;
+      return api.getKnowledgePage(pageId);
+    },
+    [api, revision],
+  );
+  const live = detail?.space.status !== "archived";
+  const surfaceContext: SurfaceContextValue = {
+    mutate: live ? handleMutate : undefined,
+    sendAction: live ? handleAction : undefined,
+    loadKnowledgePage,
+    openFile: (fid, vid) => void openLibraryFile(fid, vid),
+    openPage: (pid, anchor) =>
+      navigate(anchor ? `${knowledgeHref(pid)}#${encodeURIComponent(anchor)}` : knowledgeHref(pid)),
+    openSpace: (sid) => navigate(spaceHref(sid)),
+  };
+
   if (loading && !detail) {
     return (
       <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Loading Space…</div>
@@ -627,6 +690,7 @@ export function SpaceView({
                   <DropdownMenuItem
                     onSelect={() => {
                       setFeedError(null);
+                      setFeedRowError(null);
                       setFeedsOpen(true);
                     }}
                   >
@@ -638,7 +702,7 @@ export function SpaceView({
                       </Badge>
                     )}
                   </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => setHistoryOpen(true)}>
+                  <DropdownMenuItem onSelect={openHistory}>
                     <Icon name="clock" /> Revision history
                   </DropdownMenuItem>
                   {detail.space.viewKind === "canvas" && (
@@ -725,7 +789,7 @@ export function SpaceView({
               )}
             </div>
             <div className="flex items-center gap-1.5">
-              <Button type="button" size="xs" variant="outline" onClick={() => setHistoryOpen(true)}>
+              <Button type="button" size="xs" variant="outline" onClick={openHistory}>
                 View history
               </Button>
               <Button type="button" size="xs" onClick={() => void markCaughtUp()}>
@@ -779,17 +843,7 @@ export function SpaceView({
                 onOpenFile={(fid, vid) => void openLibraryFile(fid, vid)}
               />
             ) : (
-              <SurfaceContext.Provider
-                value={{
-                  mutate: detail.space.status === "archived" ? undefined : handleMutate,
-                  sendAction: detail.space.status === "archived" ? undefined : handleAction,
-                  loadKnowledgePage: (pid) => api.getKnowledgePage(pid),
-                  openFile: (fid, vid) => void openLibraryFile(fid, vid),
-                  openPage: (pid, anchor) =>
-                    navigate(anchor ? `${knowledgeHref(pid)}#${encodeURIComponent(anchor)}` : knowledgeHref(pid)),
-                  openSpace: (sid) => navigate(spaceHref(sid)),
-                }}
-              >
+              <SurfaceContext.Provider value={surfaceContext}>
                 <SurfaceView surface={surface} hideHeader />
               </SurfaceContext.Provider>
             )}
@@ -832,6 +886,7 @@ export function SpaceView({
           </Button>
         }
       >
+        {accessError && <DialogError>{accessError}</DialogError>}
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {(accessEntries ?? []).map((entry) => {
             const disabled = entry.capability === "off" || entry.scopeMode === "all" || accessBusy === entry.agentId;
@@ -902,7 +957,8 @@ export function SpaceView({
                     type="button"
                     variant="outline"
                     size="xs"
-                    onClick={() => void api.refreshSpaceFeed(detail.space.id, f.id).then(load)}
+                    disabled={feedRowBusy === f.id}
+                    onClick={() => void onFeed(f.id, "refresh")}
                   >
                     Refresh
                   </Button>
@@ -910,11 +966,13 @@ export function SpaceView({
                     type="button"
                     variant="ghost"
                     size="xs"
-                    onClick={() => void api.deleteSpaceFeed(detail.space.id, f.id).then(load)}
+                    disabled={feedRowBusy === f.id}
+                    onClick={() => void onFeed(f.id, "remove")}
                   >
                     Remove
                   </Button>
                 </div>
+                {feedRowError?.id === f.id && <DialogError>{feedRowError.text}</DialogError>}
               </li>
             ))}
           </ul>
@@ -1065,6 +1123,7 @@ export function SpaceView({
           </Button>
         }
       >
+        {historyError && <DialogError>{historyError}</DialogError>}
         <div className="flex flex-col gap-3">
           {detail.revisions.map((r) => (
             <div key={r.revision} className="flex flex-col gap-1.5 rounded-2xl border p-3 text-sm">
