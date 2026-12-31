@@ -646,11 +646,28 @@ export function buildView(input: ViewInputs): ViewModel {
 
   // Cards follow their run's last item. A memory card belongs only in the page that shows its source turn.
   const sorted = [...input.overlays].sort((a, b) => a.created_at - b.created_at || (a.id < b.id ? -1 : 1));
-  for (const row of sorted) {
-    const item = overlayItem(row);
+  const parsed = sorted.map((row) => ({ row, item: overlayItem(row) }));
+  const pendingGroups = new Set<string>();
+  for (const { item } of parsed) {
+    if (item.role === "approval" && item.approval?.status === "pending" && item.approval.groupId) {
+      pendingGroups.add(item.approval.groupId);
+    }
+  }
+  for (const { row, item } of parsed) {
     // A finished takeover without a run belongs to the page with its outcome entry. A worker's
     // run-less copy in the parent is only actionable while the takeover is open.
     if (row.run_id === null && item.takeover && !isOpenTakeover(item.takeover)) continue;
+    // A worker's copy of an approval in the parent chat is only actionable while it waits (or while a sibling in its
+    // group is still waiting); once decided the side chat keeps the record, even if an earlier version anchored the
+    // copy to a report run.
+    if (
+      item.role === "approval" &&
+      item.approval &&
+      item.approval.sessionId !== sessionId &&
+      item.approval.status !== "pending" &&
+      !(item.approval.groupId && pendingGroups.has(item.approval.groupId))
+    )
+      continue;
     let at = -1;
     if (row.kind === "memory" && row.run_id) {
       const inputId = inputOfContinue.get(row.run_id) ?? row.run_id;
@@ -662,11 +679,12 @@ export function buildView(input: ViewInputs): ViewModel {
     if (at === -1) {
       if (!input.newest || row.kind === "memory") continue;
       // A run-less approval is a parent's copy of a side chat's card. It sits at the end while it waits for an answer;
-      // once decided it would only float at the end with an old date, and the side chat keeps the record.
+      // once decided (and no sibling in its group is still waiting) it would only float at the end with an old date,
+      // and the side chat keeps the record.
       if (
         item.role === "approval" &&
         item.approval?.status !== "pending" &&
-        ((!item.approval?.groupId && !item.approval?.resumesTool) || row.run_id !== null)
+        !(item.approval?.groupId && pendingGroups.has(item.approval.groupId))
       )
         continue;
       out.push(item);

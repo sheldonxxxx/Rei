@@ -905,7 +905,7 @@ export class PiAdapter implements SessionHost {
             const target = this.#store.reportToDeliver(row);
             if (!target) continue;
             const { parent, report } = target;
-            const admitted = await this.commands.admit({
+            await this.commands.admit({
               sessionId: parent.id,
               requestId: row.request_id,
               role: "report",
@@ -914,7 +914,7 @@ export class PiAdapter implements SessionHost {
               modelText: reportInputText(report) + REPORT_REVIEW,
               ...(report.files?.length ? { attachments: report.files } : {}),
             });
-            this.#store.reportDelivered(row, parent.id, report, admitted.runId);
+            this.#store.reportDelivered(row, parent.id, report);
           } catch (error) {
             if (error instanceof AdmissionDeferred) continue;
             this.#store.bumpOutboxAttempts(row.id);
