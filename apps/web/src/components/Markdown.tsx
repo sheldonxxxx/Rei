@@ -1,6 +1,6 @@
 // biome-ignore-all lint/suspicious/noArrayIndexKey: the tree is re-parsed from text on every render and holds no state, so position is its identity.
 import type { MouseEvent, ReactNode } from "react";
-import { useEffect, useId, useMemo, useState } from "react";
+import { memo, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { libraryFileContentUrl } from "../lib/library.ts";
 import type { Block, CalloutKind, Inline, TaskMark } from "../lib/markdown.ts";
@@ -8,6 +8,7 @@ import { type ImageEmbed, imageOnly, parseMarkdown, splitChips } from "../lib/ma
 import { useTheme } from "../lib/theme.tsx";
 import { CitationChip } from "./CitationChip.tsx";
 import { CopyButton } from "./CopyButton.tsx";
+import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { Icon, type IconName } from "./Icon.tsx";
 import { IconButton } from "./IconButton.tsx";
 import { MermaidViewer } from "./MermaidViewer.tsx";
@@ -39,21 +40,7 @@ export interface MarkdownRefs {
 /** The element id of a section's heading on a Knowledge page; the address's fragment is the bare slug. */
 export const sectionElementId = (slug: string): string => `section-${slug}`;
 
-/**
- * Markdown rendered as React elements (never as HTML). Chat replies shift headings down two levels (h1/h2 belong to the
- * page); a Knowledge page, whose title is the h1, shifts them by one. `sectionsOf` is the page this text is: its
- * headings get ids to scroll to and a button that copies a link to the section.
- */
-export function Markdown({
-  text,
-  streaming = false,
-  inlineCitations = false,
-  refs,
-  headingShift = 2,
-  sectionsOf,
-  sectionLinks = true,
-  deferWebImages = false,
-}: {
+interface MarkdownProps {
   text: string;
   streaming?: boolean;
   inlineCitations?: boolean;
@@ -63,7 +50,37 @@ export function Markdown({
   deferWebImages?: boolean;
   sectionsOf?: string;
   sectionLinks?: boolean;
-}) {
+}
+
+/**
+ * Markdown rendered as React elements (never as HTML). Chat replies shift headings down two levels (h1/h2 belong to the
+ * page); a Knowledge page, whose title is the h1, shifts them by one. `sectionsOf` is the page this text is: its
+ * headings get ids to scroll to and a button that copies a link to the section.
+ */
+export const Markdown = memo(function Markdown(props: MarkdownProps) {
+  // Text that cannot be drawn (it should always be possible) shows as it was written, without its formatting.
+  const plain = (
+    <div className="md">
+      <p className="whitespace-pre-wrap">{props.text}</p>
+    </div>
+  );
+  return (
+    <ErrorBoundary resetKey={props.text} fallback={plain}>
+      <MarkdownText {...props} />
+    </ErrorBoundary>
+  );
+});
+
+function MarkdownText({
+  text,
+  streaming = false,
+  inlineCitations = false,
+  refs,
+  headingShift = 2,
+  sectionsOf,
+  sectionLinks = true,
+  deferWebImages = false,
+}: MarkdownProps) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   const last = blocks.at(-1);
   const notes = inlineCitations && last?.t === "footnotes" ? last.items : [];
@@ -587,12 +604,21 @@ function renderer(
 type NoteLink = Extract<Inline, { t: "link" | "file" | "page" | "space" | "image" | "webimage" }>;
 type CitationSource = { id: string; label: string; node: NoteLink };
 
+/** `URL.parse` without needing it: Safari 17 and other browsers from before late 2024 don't have it. */
+function parseUrl(address: string): URL | null {
+  try {
+    return new URL(address);
+  } catch {
+    return null;
+  }
+}
+
 function describeSource(node: NoteLink, refs: MarkdownRefs): CitationSource | null {
   const title = node.t === "image" || node.t === "webimage" ? node.alt : inlineText(node.children).trim();
   switch (node.t) {
     case "link":
     case "webimage": {
-      const url = URL.parse(node.t === "link" ? node.href : node.src);
+      const url = parseUrl(node.t === "link" ? node.href : node.src);
       if (!url) return null;
       const label = url.hostname.replace(/^www\./i, "") || title || url.pathname;
       return { id: url.href, label, node };

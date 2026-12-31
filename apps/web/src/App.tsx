@@ -5,6 +5,7 @@ import { ApiError, createApi, describeError } from "./api/client.ts";
 import { BackgroundActivity } from "./components/BackgroundActivity.tsx";
 import { ChatView } from "./components/ChatView.tsx";
 import { EmbeddingBanner, useEmbeddingFailure } from "./components/EmbeddingHealth.tsx";
+import { ErrorBoundary, PageError } from "./components/ErrorBoundary.tsx";
 import { FirstTimeSetupDialog } from "./components/FirstTimeSetupDialog.tsx";
 import { NewAgentDialog } from "./components/full/NewAgentDialog.tsx";
 import { HistorySearchDialog } from "./components/HistorySearch.tsx";
@@ -24,7 +25,7 @@ import { ConnectorNamesContext } from "./lib/connectors.tsx";
 import { FULL_MODE_KEY, FullModeContext } from "./lib/fullMode.tsx";
 import { newId } from "./lib/id.ts";
 import { startPresence } from "./lib/presence.ts";
-import { useMediaQuery, useRoute } from "./lib/route.ts";
+import { useLocation, useMediaQuery, useRoute } from "./lib/route.ts";
 import { clearSessionFlag, FIRST_TIME_SETUP_SESSION_KEY, useStoredFlag } from "./lib/storage.ts";
 import { useDevices } from "./lib/useDevices.ts";
 import { useSessionPages } from "./lib/useSessionPages.ts";
@@ -136,6 +137,7 @@ export function Main({
     backgroundRoute,
     go,
   } = useRoute();
+  const address = useLocation();
   const wide = useMediaQuery("(min-width: 768px)");
   const [sidebarFolded, setSidebarFolded] = useStoredFlag(SIDEBAR_KEY);
   const [knowledgePreviewOpen, setKnowledgePreviewOpen] = useState(false);
@@ -376,41 +378,44 @@ export function Main({
 
   const missing = behindId !== null && missingId === behindId;
 
+  const { agents, defaultAgentId } = global;
+  // One value until something in it changes: every open file and reply reads it, and this component renders on each event.
+  const libraryContext = useMemo(
+    () => ({
+      api,
+      agents,
+      defaultAgentId: defaultAgentId ?? agents[0]?.id ?? "",
+      reuse: async (file: Attachment, agentId?: string) => {
+        const target = (await api.createSession({ agentId: agentId || defaultAgentId || undefined })).session.id;
+        await saveComposerDraft(target, {
+          text: "",
+          mentions: [],
+          files: [
+            {
+              key: newId(),
+              library: true,
+              file: new File([], file.name, { type: file.mediaType }),
+              attachment: file,
+              status: "ready",
+            },
+          ],
+        });
+        go(target);
+      },
+      ask: async (file: Attachment, question: string, sourceSession?: string, agentId?: string) => {
+        const target =
+          sourceSession ?? (await api.createSession({ agentId: agentId || defaultAgentId || undefined })).session.id;
+        await api.sendMessage(target, newId(), question, { attachments: [file] });
+        if (!sourceSession) go(target);
+      },
+    }),
+    [api, agents, defaultAgentId, go],
+  );
+
   return (
     <FullModeContext.Provider value={fullMode}>
       <ConnectorNamesContext.Provider value={connectorNames}>
-        <LibraryContext.Provider
-          value={{
-            api,
-            agents: global.agents,
-            defaultAgentId: global.defaultAgentId ?? global.agents[0]?.id ?? "",
-            reuse: async (file: Attachment, agentId?: string) => {
-              const target = (await api.createSession({ agentId: agentId || global.defaultAgentId || undefined }))
-                .session.id;
-              await saveComposerDraft(target, {
-                text: "",
-                mentions: [],
-                files: [
-                  {
-                    key: newId(),
-                    library: true,
-                    file: new File([], file.name, { type: file.mediaType }),
-                    attachment: file,
-                    status: "ready",
-                  },
-                ],
-              });
-              go(target);
-            },
-            ask: async (file: Attachment, question: string, sourceSession?: string, agentId?: string) => {
-              const target =
-                sourceSession ??
-                (await api.createSession({ agentId: agentId || global.defaultAgentId || undefined })).session.id;
-              await api.sendMessage(target, newId(), question, { attachments: [file] });
-              if (!sourceSession) go(target);
-            },
-          }}
-        >
+        <LibraryContext.Provider value={libraryContext}>
           <div
             className="app grid grid-cols-[minmax(0,1fr)] transition-[grid-template-columns] duration-[240ms] ease-in-out max-md:data-[view=chat]:[&>.sidebar]:hidden max-md:data-[view=list]:[&>.main]:hidden md:grid-cols-[var(--navigation-width)_minmax(0,1fr)] md:data-[sidebar=collapsed]:grid-cols-[56px_minmax(0,1fr)]"
             data-view={library || knowledge || spacesRoute || background || behindId ? "chat" : "list"}
@@ -461,67 +466,69 @@ export function Main({
                 failing={embeddingFailing}
                 className="mx-auto mt-2.5 w-[calc(100%-2rem)] max-w-(--col)"
               />
-              {background ? (
-                <BackgroundActivity
-                  api={api}
-                  route={backgroundRoute}
-                  rev={pageRev.background}
-                  onBack={() => go(null)}
-                />
-              ) : library ? (
-                <LibraryPage api={api} initialFileId={libraryFileId} onBack={!wide ? () => go(null) : undefined} />
-              ) : knowledge ? (
-                <KnowledgePage
-                  api={api}
-                  pageId={knowledgePageId}
-                  rev={pageRev.knowledge}
-                  changedPageId={pageRev.knowledgePage}
-                  agents={global.agents}
-                  defaultAgentId={global.defaultAgentId ?? global.agents[0]?.id ?? ""}
-                  onAsk={askAboutPage}
-                  onBack={() => go(null)}
-                />
-              ) : spacesRoute ? (
-                <SpacesPage
-                  api={api}
-                  spaceId={spaceId}
-                  rev={pageRev.spaces}
-                  changedSpaceId={pageRev.spaceId}
-                  agents={global.agents}
-                  defaultAgentId={global.defaultAgentId ?? global.agents[0]?.id ?? ""}
-                  onUnauthorized={onUnauthorized}
-                  onNavigateSession={go}
-                  onSpacesChanged={refreshSpaces}
-                  onBack={() => go(null)}
-                />
-              ) : behindId ? (
-                <ChatView
-                  key={behindId}
-                  api={api}
-                  sessionId={behindId}
-                  agents={global.agents}
-                  defaultAgentId={global.defaultAgentId ?? global.agents[0]?.id}
-                  missing={missing}
-                  sessions={global.ready ? global.sessions : undefined}
-                  onNavigate={go}
-                  onRemoved={handleRemoved}
-                  onLocalDelete={onLocalDelete}
-                  onBack={() => go(null)}
-                  onNewChat={creating ? undefined : () => void newChat()}
-                  onBrowserStarted={() => setSidebarFolded(true)}
-                  onUnauthorized={onUnauthorized}
-                  focusMessageId={messageId}
-                  knowledgeRev={pageRev.knowledge}
-                  onKnowledgeOpenChange={setKnowledgePreviewOpen}
-                  locationRequests={global.locationRequests}
-                />
-              ) : (
-                <div className="grid flex-1 place-content-center justify-items-center gap-2 p-6 text-center">
-                  <img src="/rei-icon-192.png" width={48} height={48} alt="" className="mb-3 rounded-[20%]" />
-                  <h1 className="text-3xl font-semibold tracking-tight">Chats</h1>
-                  <p className="text-muted-foreground">Pick a chat, or start a new one.</p>
-                </div>
-              )}
+              <ErrorBoundary resetKey={address} fallback={(retry) => <PageError onRetry={retry} />}>
+                {background ? (
+                  <BackgroundActivity
+                    api={api}
+                    route={backgroundRoute}
+                    rev={pageRev.background}
+                    onBack={() => go(null)}
+                  />
+                ) : library ? (
+                  <LibraryPage api={api} initialFileId={libraryFileId} onBack={!wide ? () => go(null) : undefined} />
+                ) : knowledge ? (
+                  <KnowledgePage
+                    api={api}
+                    pageId={knowledgePageId}
+                    rev={pageRev.knowledge}
+                    changedPageId={pageRev.knowledgePage}
+                    agents={global.agents}
+                    defaultAgentId={global.defaultAgentId ?? global.agents[0]?.id ?? ""}
+                    onAsk={askAboutPage}
+                    onBack={() => go(null)}
+                  />
+                ) : spacesRoute ? (
+                  <SpacesPage
+                    api={api}
+                    spaceId={spaceId}
+                    rev={pageRev.spaces}
+                    changedSpaceId={pageRev.spaceId}
+                    agents={global.agents}
+                    defaultAgentId={global.defaultAgentId ?? global.agents[0]?.id ?? ""}
+                    onUnauthorized={onUnauthorized}
+                    onNavigateSession={go}
+                    onSpacesChanged={refreshSpaces}
+                    onBack={() => go(null)}
+                  />
+                ) : behindId ? (
+                  <ChatView
+                    key={behindId}
+                    api={api}
+                    sessionId={behindId}
+                    agents={global.agents}
+                    defaultAgentId={global.defaultAgentId ?? global.agents[0]?.id}
+                    missing={missing}
+                    sessions={global.ready ? global.sessions : undefined}
+                    onNavigate={go}
+                    onRemoved={handleRemoved}
+                    onLocalDelete={onLocalDelete}
+                    onBack={() => go(null)}
+                    onNewChat={creating ? undefined : () => void newChat()}
+                    onBrowserStarted={() => setSidebarFolded(true)}
+                    onUnauthorized={onUnauthorized}
+                    focusMessageId={messageId}
+                    knowledgeRev={pageRev.knowledge}
+                    onKnowledgeOpenChange={setKnowledgePreviewOpen}
+                    locationRequests={global.locationRequests}
+                  />
+                ) : (
+                  <div className="grid flex-1 place-content-center justify-items-center gap-2 p-6 text-center">
+                    <img src="/rei-icon-192.png" width={48} height={48} alt="" className="mb-3 rounded-[20%]" />
+                    <h1 className="text-3xl font-semibold tracking-tight">Chats</h1>
+                    <p className="text-muted-foreground">Pick a chat, or start a new one.</p>
+                  </div>
+                )}
+              </ErrorBoundary>
             </div>
             {searchOpen && (
               <HistorySearchDialog

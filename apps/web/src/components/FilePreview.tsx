@@ -28,6 +28,7 @@ export function FilePreview({
   onClose: () => void;
 }) {
   const library = useLibrary();
+  const libraryApi = library?.api;
   const [file, setFile] = useState(original),
     [detail, setDetail] = useState<LibraryDetail | null>(null),
     [metadataError, setMetadataError] = useState("");
@@ -48,11 +49,12 @@ export function FilePreview({
     [scale, setScale] = useState(1);
   const versionUpload = useRef<HTMLInputElement>(null);
   const close = useRef<HTMLButtonElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `refresh` is the trigger: a change to the file made here loads its details again.
   useEffect(() => {
-    if (!saved || !library) return;
+    if (!saved || !libraryApi) return;
     let cancelled = false;
     const load = () =>
-      library.api.getFile(file.fileId!).then(
+      libraryApi.getFile(file.fileId!).then(
         (r) => {
           if (!cancelled) {
             setDetail(r);
@@ -69,7 +71,7 @@ export function FilePreview({
       cancelled = true;
       clearInterval(timer);
     };
-  }, [file.fileId, saved, library, refresh]);
+  }, [file.fileId, saved, libraryApi, refresh]);
   const targetSession = sessionId ?? library?.agents.find((a) => a.id === agentId)?.homeSessionId;
   // Only the compatibility conversion runs in a session. Other previews must not reload when the agent changes.
   const conversionSession = compatibility ? targetSession : undefined;

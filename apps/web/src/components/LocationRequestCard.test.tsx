@@ -1,5 +1,5 @@
 import type { LocationRequest } from "@rei/protocol";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LocationRequestCard } from "./LocationRequestCard.tsx";
 
@@ -99,6 +99,61 @@ describe("LocationRequestCard", () => {
         },
       }),
     );
+  });
+});
+
+describe("LocationRequestCard: sharing by itself", () => {
+  const point = {
+    coords: { latitude: 35.66, longitude: 139.7, accuracy: 15 },
+    timestamp: 1700000002000,
+  } as GeolocationPosition;
+
+  /** A browser that already allows location; `found` answers the lookup when the test says so. */
+  function slowLocation() {
+    const waiting: PositionCallback[] = [];
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    Object.defineProperty(navigator, "permissions", {
+      configurable: true,
+      value: { query: vi.fn(async () => ({ state: "granted" })) },
+    });
+    const getCurrentPosition = vi.fn((ok: PositionCallback) => void waiting.push(ok));
+    const found = () =>
+      act(async () => {
+        for (const ok of waiting.splice(0)) ok(point);
+      });
+    Object.defineProperty(navigator, "geolocation", { configurable: true, value: { getCurrentPosition } });
+    return { getCurrentPosition, found };
+  }
+
+  it("still sends the location when the chat was drawn again meanwhile, through the newest handler", async () => {
+    const { getCurrentPosition, found } = slowLocation();
+    const request = { ...BASE_REQ, id: "loc_redraw", autoFulfill: true };
+    const first = vi.fn(async () => undefined);
+    const second = vi.fn(async () => undefined);
+    const { rerender } = render(<LocationRequestCard request={request} onResolve={first} />);
+    expect(await screen.findByRole("button", { name: "Getting location…" })).toBeTruthy();
+    rerender(<LocationRequestCard request={{ ...request }} onResolve={second} />);
+    await found();
+    expect(second).toHaveBeenCalledWith("loc_redraw", expect.objectContaining({ decision: "allow_once" }));
+    expect(first).not.toHaveBeenCalled();
+    expect(getCurrentPosition).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Share once" }).disabled).toBe(false);
+  });
+
+  it("tries again when the chat was left before the location was found", async () => {
+    const { getCurrentPosition, found } = slowLocation();
+    const request = { ...BASE_REQ, id: "loc_left", autoFulfill: true };
+    const onResolve = vi.fn(async () => undefined);
+    const left = render(<LocationRequestCard request={request} onResolve={onResolve} />);
+    await waitFor(() => expect(getCurrentPosition).toHaveBeenCalledTimes(1));
+    left.unmount();
+    await found();
+    expect(onResolve).not.toHaveBeenCalled();
+
+    render(<LocationRequestCard request={request} onResolve={onResolve} />);
+    await waitFor(() => expect(getCurrentPosition).toHaveBeenCalledTimes(2));
+    await found();
+    expect(onResolve).toHaveBeenCalledTimes(1);
   });
 });
 

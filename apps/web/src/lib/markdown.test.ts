@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type Block, parseInline, parseMarkdown, safeHref } from "./markdown.ts";
+import { type Block, imageEmbeds, parseInline, parseMarkdown, safeHref } from "./markdown.ts";
 
 describe("parseMarkdown", () => {
   it("reads headings, paragraphs and rules", () => {
@@ -400,6 +400,43 @@ describe("web images", () => {
   it("keeps Library images as they were", () => {
     expect(parseInline("![chart](file:f_4@v_2)")).toEqual([
       { t: "image", fileId: "f_4", versionId: "v_2", alt: "chart" },
+    ]);
+  });
+});
+
+describe("deep nesting and long runs of marks", () => {
+  it("reads ordinary nesting in full", () => {
+    const depth = (b: Block | undefined): number =>
+      b?.t === "quote" ? 1 + depth(b.blocks[0]) : b?.t === "list" ? 1 + depth(b.items[0]?.[0]) : 0;
+    expect(depth(parseMarkdown(`${"> ".repeat(20)}text`)[0])).toBe(20);
+    expect(depth(parseMarkdown(`${"- ".repeat(20)}text`)[0])).toBe(20);
+  });
+
+  it("keeps the text of what is nested deeper, with its links", () => {
+    const text = JSON.stringify(parseMarkdown(`${">".repeat(5000)} see https://example.com/a`));
+    expect(text).toContain("https://example.com/a");
+    expect(imageEmbeds(`${"- ".repeat(3000)}![x](file:f1)`)).toHaveLength(1);
+  });
+
+  it.each(["*a ", "**a ", "***a ", "_a ", "~~a ", "*a **b __c ~~d "])(
+    "reads thousands of unclosed %j quickly",
+    (mark) => {
+      const start = performance.now();
+      expect(parseInline(mark.repeat(Math.floor(20_000 / mark.length))).length).toBeGreaterThan(0);
+      expect(performance.now() - start).toBeLessThan(1000);
+    },
+  );
+
+  it("closes emphasis only inside its paragraph, past marks that cannot close it", () => {
+    expect(parseInline("*a *b c* d")).toEqual([
+      { t: "em", children: [{ t: "text", text: "a *b c" }] },
+      { t: "text", text: " d" },
+    ]);
+    expect(parseInline("*a\n\nb*")).toEqual([
+      { t: "text", text: "*a" },
+      { t: "br" },
+      { t: "br" },
+      { t: "text", text: "b*" },
     ]);
   });
 });

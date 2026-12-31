@@ -127,6 +127,8 @@ export function useGlobalStream(api: Api, onUnauthorized: () => void) {
             skills: r.skills + 1,
             knowledge: r.knowledge + 1,
             knowledgePage: null,
+            spaces: r.spaces + 1,
+            spaceId: null,
           }));
         }
         // A trigger run's "waiting" is worked out when it is read, so no triggers.changed says a run started waiting for you:

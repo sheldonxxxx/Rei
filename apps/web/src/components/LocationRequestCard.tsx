@@ -21,6 +21,9 @@ export function LocationRequestCard({ request, onResolve }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
+  // Read when the location is ready, so a new handler from a redraw of the chat never restarts the request.
+  const resolve = useRef(onResolve);
+  resolve.current = onResolve;
 
   useEffect(() => {
     mounted.current = true;
@@ -36,6 +39,7 @@ export function LocationRequestCard({ request, onResolve }: Props) {
     if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
 
     let cancelled = false;
+    let sent = false;
     void (async () => {
       const state = await queryGeolocationPermission();
       if (cancelled || state !== "granted") return;
@@ -44,18 +48,22 @@ export function LocationRequestCard({ request, onResolve }: Props) {
       try {
         const location = await getBrowserLocation(request.precision);
         if (cancelled) return;
-        await onResolve(request.id, { decision: "allow_once", location });
+        sent = true;
+        await resolve.current(request.id, { decision: "allow_once", location });
       } catch (e) {
-        if (!cancelled && mounted.current) setError(describeError(e));
+        if ((!cancelled || sent) && mounted.current) setError(describeError(e));
       } finally {
-        if (!cancelled && mounted.current) setBusy(false);
+        if ((!cancelled || sent) && mounted.current) setBusy(false);
       }
     })();
 
     return () => {
       cancelled = true;
+      if (sent) return;
+      // Stopped before anything was sent (the chat was closed, or the request changed): the next look may try again.
+      if (attemptedAutoFulfill.delete(request.id)) setBusy(false);
     };
-  }, [request.autoFulfill, request.id, request.precision, request.status, onResolve]);
+  }, [request.autoFulfill, request.id, request.precision, request.status]);
 
   async function share(decision: "allow_once" | "allow_chat") {
     if (busy) return;

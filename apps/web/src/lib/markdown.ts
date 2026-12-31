@@ -71,6 +71,12 @@ interface Notes {
 }
 let notes: Notes | null = null;
 
+/**
+ * How deep quotes and lists, and emphasis, may nest, which is far more than anyone writes. What is nested deeper is
+ * read as plain paragraphs, or keeps its marks.
+ */
+const MAX_DEPTH = 32;
+
 const DEFINITION = /^\[\^([A-Za-z0-9_-]+)\]:[ \t]*(.*)$/;
 const INDENTED = /^(?: {2,}|\t)\S/;
 
@@ -236,11 +242,17 @@ interface Place {
   atEnd?: boolean;
   /** Inside a list item or a footnote, where indentation belongs to the container, so it never makes a code block. */
   nested?: boolean;
+  /** How many quotes and list items this is inside. */
+  depth?: number;
 }
 
 function parseBlocks(lines: string[], place: Place = {}): Block[] {
-  const { heads, atEnd = false, nested = false } = place;
+  const { heads, atEnd = false, nested = false, depth = 0 } = place;
   const out: Block[] = [];
+  if (depth >= MAX_DEPTH) {
+    const rest = lines.filter((l) => !BLANK.test(l)).map((l) => l.trim());
+    return rest.length > 0 ? [{ t: "p", children: parseInline(rest.join("\n")) }] : [];
+  }
   let i = 0;
   while (i < lines.length) {
     const line = lines[i]!;
@@ -304,7 +316,7 @@ function parseBlocks(lines: string[], place: Place = {}): Block[] {
     if (QUOTE.test(line)) {
       const inner: string[] = [];
       while (i < lines.length && QUOTE.test(lines[i]!)) inner.push(lines[i++]!.replace(QUOTE, ""));
-      const inside: Place = { nested, atEnd: atEnd && i === lines.length };
+      const inside: Place = { nested, atEnd: atEnd && i === lines.length, depth: depth + 1 };
       const callout = CALLOUT.exec(inner[0] ?? "");
       if (callout) {
         const sign = callout[2];
@@ -320,7 +332,7 @@ function parseBlocks(lines: string[], place: Place = {}): Block[] {
     }
 
     if (ITEM.test(line)) {
-      i = parseList(lines, i, out, atEnd);
+      i = parseList(lines, i, out, atEnd, depth);
       continue;
     }
 
@@ -359,7 +371,7 @@ function parseBlocks(lines: string[], place: Place = {}): Block[] {
 }
 
 /** Reads one list (items with the same kind of marker at the same indent) starting at line i; returns the next line. */
-function parseList(lines: string[], i: number, out: Block[], atEnd: boolean): number {
+function parseList(lines: string[], i: number, out: Block[], atEnd: boolean, depth: number): number {
   const first = ITEM.exec(lines[i]!)!;
   const ordered = /\d/.test(first[2]!);
   const indent = first[1]!.length;
@@ -412,7 +424,11 @@ function parseList(lines: string[], i: number, out: Block[], atEnd: boolean): nu
       start: ordered ? Number.parseInt(first[2]!, 10) : 1,
       // Only the last item can reach the end of the text (it does when nothing follows it, not even a blank line).
       items: items.map((item, k) =>
-        parseBlocks(item, { nested: true, atEnd: atEnd && k === items.length - 1 && i === lines.length }),
+        parseBlocks(item, {
+          nested: true,
+          atEnd: atEnd && k === items.length - 1 && i === lines.length,
+          depth: depth + 1,
+        }),
       ),
       ...(tasks.some(Boolean) ? { tasks } : {}),
     });
@@ -527,8 +543,12 @@ const LINK = /^\[((?:[^[\]\n]|\[[^[\]\n]*\])*)\]\(\s*<?([^\s<>()]+(?:\([^\s()]*\
 const ESCAPABLE = /[\\`*_{}[\]()#+\-.!~|>=]/;
 const WORD = /[\p{L}\p{N}]/u;
 
-export function parseInline(src: string): Inline[] {
+export const parseInline = (src: string): Inline[] => inlinesOf(src, 0);
+
+/** `depth` counts the emphasis spans and links this text is inside. */
+function inlinesOf(src: string, depth: number): Inline[] {
   const out: Inline[] = [];
+  const closers = depth < MAX_DEPTH ? new Closers(src) : null;
   let buf = "";
   const flush = () => {
     if (!buf) return;
@@ -615,29 +635,29 @@ export function parseInline(src: string): Inline[] {
             t: "page",
             pageId: page[1]!,
             ...(anchor ? { anchor } : {}),
-            children: withoutNotes(() => parseInline(m[1]!)),
+            children: withoutNotes(() => inlinesOf(m[1]!, depth + 1)),
           });
         } else if (space)
           out.push({
             t: "space",
             spaceId: space[1]!,
-            children: withoutNotes(() => parseInline(m[1]!)),
+            children: withoutNotes(() => inlinesOf(m[1]!, depth + 1)),
           });
         else if (file)
           out.push({
             t: "file",
             fileId: file[1]!,
             versionId: file[2] ?? null,
-            children: withoutNotes(() => parseInline(m[1]!)),
+            children: withoutNotes(() => inlinesOf(m[1]!, depth + 1)),
           });
-        else if (href) out.push({ t: "link", href, children: withoutNotes(() => parseInline(m[1]!)) });
-        else out.push(...withoutNotes(() => parseInline(m[1]!)));
+        else if (href) out.push({ t: "link", href, children: withoutNotes(() => inlinesOf(m[1]!, depth + 1)) });
+        else out.push(...withoutNotes(() => inlinesOf(m[1]!, depth + 1)));
         i += m[0].length;
         continue;
       }
     }
-    if (c === "*" || c === "_" || c === "~") {
-      const span = emphasis(src, i);
+    if (closers && (c === "*" || c === "_" || c === "~")) {
+      const span = emphasis(src, i, closers, depth);
       if (span) {
         flush();
         out.push(span.node);
@@ -653,7 +673,7 @@ export function parseInline(src: string): Inline[] {
 }
 
 /** Tries to read an emphasis span (***, **, __, ~~, *, _) that opens at i. */
-function emphasis(src: string, i: number): { node: Inline; end: number } | null {
+function emphasis(src: string, i: number, closers: Closers, depth: number): { node: Inline; end: number } | null {
   const prev = src[i - 1] ?? " ";
   for (const [mark, kind] of [
     ["***", "strongem"],
@@ -669,9 +689,9 @@ function emphasis(src: string, i: number): { node: Inline; end: number } | null 
     if (after === undefined || /\s/.test(after)) continue;
     // Underscores inside words (snake_case) are not emphasis.
     if (mark[0] === "_" && WORD.test(prev)) continue;
-    const close = findClose(src, from, mark);
+    const close = closers.find(from, mark);
     if (close === -1) continue;
-    const inner = parseInline(src.slice(from, close));
+    const inner = inlinesOf(src.slice(from, close), depth + 1);
     const node: Inline =
       kind === "strongem" ? { t: "strong", children: [{ t: "em", children: inner }] } : { t: kind, children: inner };
     return { node, end: close + mark.length };
@@ -679,17 +699,64 @@ function emphasis(src: string, i: number): { node: Inline; end: number } | null 
   return null;
 }
 
-function findClose(src: string, from: number, mark: string): number {
-  for (let at = src.indexOf(mark, from + 1); at !== -1; at = src.indexOf(mark, at + 1)) {
-    if (src.slice(from, at).includes("\n\n")) return -1;
-    if (/\s/.test(src[at - 1]!)) continue;
-    // A single * must not be part of ** (that closes a different span).
-    if (mark.length === 1 && src[at + 1] === mark) {
-      at++;
-      continue;
-    }
-    if (mark[0] === "_" && WORD.test(src[at + mark.length] ?? "")) continue;
-    return at;
+/**
+ * Finds where emphasis spans close in one text. Whether a mark can close a span depends only on what is around it, so
+ * every mark is looked at once and its answer kept: a reply with thousands of stray `*` takes no longer than its length.
+ */
+class Closers {
+  private readonly src: string;
+  /** Per mark: the first place at or after this occurrence of the mark that closes a span, or -1. */
+  private readonly known = new Map<string, Map<number, number>>();
+  /** The next blank line at or after `breakFrom` (where the paragraph ends). */
+  private breakAt = -1;
+  private breakFrom = -1;
+
+  constructor(src: string) {
+    this.src = src;
   }
-  return -1;
+
+  /** The end of a span whose text starts at `from`, in the same paragraph; -1 when nothing closes it. */
+  find(from: number, mark: string): number {
+    const at = this.next(from + 1, mark);
+    return at !== -1 && at < this.paragraphEnd(from) ? at : -1;
+  }
+
+  private paragraphEnd(from: number): number {
+    if (this.breakFrom === -1 || from < this.breakFrom || from > this.breakAt) {
+      const at = this.src.indexOf("\n\n", from);
+      this.breakFrom = from;
+      this.breakAt = at === -1 ? Number.POSITIVE_INFINITY : at;
+    }
+    return this.breakAt;
+  }
+
+  private next(from: number, mark: string): number {
+    const { src } = this;
+    let known = this.known.get(mark);
+    if (!known) {
+      known = new Map();
+      this.known.set(mark, known);
+    }
+    const seen: number[] = [];
+    let found = -1;
+    for (let at = src.indexOf(mark, from); at !== -1; at = src.indexOf(mark, at + 1)) {
+      const answer = known.get(at);
+      if (answer !== undefined) {
+        found = answer;
+        break;
+      }
+      seen.push(at);
+      if (/\s/.test(src[at - 1]!)) continue;
+      // A single * must not be part of ** (that closes a different span).
+      if (mark.length === 1 && src[at + 1] === mark) {
+        at++;
+        continue;
+      }
+      if (mark[0] === "_" && WORD.test(src[at + mark.length] ?? "")) continue;
+      found = at;
+      break;
+    }
+    for (const at of seen) known.set(at, found);
+    return found;
+  }
 }

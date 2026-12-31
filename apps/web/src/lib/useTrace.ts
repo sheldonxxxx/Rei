@@ -20,16 +20,44 @@ export interface TraceState {
   reload: () => void;
 }
 
+/** The newest page of runs, and the ones older than it: loaded on request, or pushed off the newest page by new runs. */
+interface KnownRuns {
+  /** Newest first, as is `older`. */
+  first: RunTrace[];
+  firstNext: string | null;
+  older: RunTrace[];
+  /** Where the next older page starts; undefined until one was loaded (`firstNext` says it then). */
+  olderNext: string | null | undefined;
+}
+const NO_RUNS: KnownRuns = { first: [], firstNext: null, older: [], olderNext: undefined };
+
+/** Whether a fresh newest page still touches the runs known before it, so that nothing between them is missing. */
+const joins = (known: KnownRuns, newest: RunTrace[]): boolean => {
+  const last = newest.at(-1)?.run.id;
+  return known.first.length === 0 || known.first.some((r) => r.run.id === last);
+};
+
+/**
+ * The known runs with a fresh newest page. The runs it pushed off the end of the page move to the older ones, so a reply
+ * further up keeps its activity. A run missing from the middle was removed by the server and is not kept.
+ */
+function withNewest(known: KnownRuns, newest: RunTrace[], next: string | null): KnownRuns {
+  const fresh = { first: newest, firstNext: next };
+  // The page holds every run there is, or it no longer touches the ones known before.
+  if (next === null || !joins(known, newest)) return { ...NO_RUNS, ...fresh };
+  const last = newest.at(-1)?.run.id;
+  const pushedOff = known.first.slice(known.first.findIndex((r) => r.run.id === last) + 1);
+  return { ...known, ...fresh, older: pushedOff.length > 0 ? [...pushedOff, ...known.older] : known.older };
+}
+
 /**
  * The session's step summaries for chat activity and Full mode. It reloads (debounced) whenever `rev` changes, which the
  * chat bumps on message and run upserts, and every few seconds while a run is going, so no new stream events are needed.
  * Request and result payloads are fetched separately, only when the inspector opens them.
  */
 export function useTrace(api: Api, sessionId: string, enabled: boolean, rev: string): TraceState {
-  const [first, setFirst] = useState<RunTrace[]>([]);
-  const [firstNext, setFirstNext] = useState<string | null>(null);
-  const [older, setOlder] = useState<RunTrace[]>([]);
-  const [olderNext, setOlderNext] = useState<string | null | undefined>(undefined);
+  const [known, setKnown] = useState<KnownRuns>(NO_RUNS);
+  const { first, firstNext, older, olderNext } = known;
   const [loaded, setLoaded] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -39,16 +67,15 @@ export function useTrace(api: Api, sessionId: string, enabled: boolean, rev: str
   const gen = useRef(0);
   const loadingOlderRef = useRef(false);
   const olderGen = useRef(0);
+  const knownRef = useRef(known);
+  knownRef.current = known;
 
   useEffect(() => {
     void api;
     void sessionId;
     olderGen.current += 1;
     loadingOlderRef.current = false;
-    setFirst([]);
-    setFirstNext(null);
-    setOlder([]);
-    setOlderNext(undefined);
+    setKnown(NO_RUNS);
     setLoaded(false);
     setError(null);
     setOlderError(null);
@@ -64,8 +91,14 @@ export function useTrace(api: Api, sessionId: string, enabled: boolean, rev: str
         try {
           const r = await api.getTrace(sessionId);
           if (mine !== gen.current) return;
-          setFirst(r.runs);
-          setFirstNext(r.next);
+          const gap = !joins(knownRef.current, r.runs);
+          if (gap) {
+            // What was loaded before no longer touches the newest page: start over, and drop an older page on its way.
+            olderGen.current += 1;
+            loadingOlderRef.current = false;
+            setLoadingOlder(false);
+          }
+          setKnown((k) => withNewest(k, r.runs, r.next));
           setLoaded(true);
           setError(null);
         } catch (e) {
@@ -101,8 +134,7 @@ export function useTrace(api: Api, sessionId: string, enabled: boolean, rev: str
         (r) => {
           if (mine !== olderGen.current) return;
           if (typeof options?.beforeCommit === "function") options.beforeCommit();
-          setOlder((o) => [...o, ...r.runs]);
-          setOlderNext(r.next === next ? null : r.next);
+          setKnown((k) => ({ ...k, older: [...k.older, ...r.runs], olderNext: r.next === next ? null : r.next }));
           loadingOlderRef.current = false;
           setLoadingOlder(false);
         },
@@ -120,8 +152,8 @@ export function useTrace(api: Api, sessionId: string, enabled: boolean, rev: str
   );
 
   const runs = useMemo(() => {
-    const seen = new Set(first.map((r) => r.run.id));
-    return [...first, ...older.filter((r) => !seen.has(r.run.id))];
+    const seen = new Set<string>();
+    return [...first, ...older].filter((r) => !seen.has(r.run.id) && seen.add(r.run.id));
   }, [first, older]);
   return {
     runs,

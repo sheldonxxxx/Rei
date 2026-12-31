@@ -192,7 +192,11 @@ export function Inspector({ id, api, session, agent, sessions, trace, messages, 
                       setRunId(r);
                       setStepId(null);
                     }}
-                    onOpenStep={setStepId}
+                    // Stay with this run: without one chosen the panel follows the newest, and a new run would close the step.
+                    onOpenStep={(id) => {
+                      setRunId(run.run.id);
+                      setStepId(id);
+                    }}
                     hasOlder={trace.hasOlder}
                     loadingOlder={trace.loadingOlder}
                     onLoadOlder={trace.loadOlder}
@@ -200,6 +204,7 @@ export function Inspector({ id, api, session, agent, sessions, trace, messages, 
                 )}
                 {step && (
                   <StepDetail
+                    key={step.id}
                     api={api}
                     sessionId={session.id}
                     step={step}

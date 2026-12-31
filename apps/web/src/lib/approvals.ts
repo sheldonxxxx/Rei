@@ -57,6 +57,52 @@ function partAfter(reply: Message, card: Message): number {
   return at === -1 ? parts.length : at;
 }
 
+/** The stretches each cut reply gave last time, so a reply that hasn't changed keeps the same ones. */
+const cutReplies = new WeakMap<Message, { cards: Message[]; pieces: ReplyPiece[] }>();
+
+/** One reply cut at its decided cards, with the cards between the stretches. */
+function cutReply(m: Message, cards: Message[]): ReplyPiece[] {
+  const known = cutReplies.get(m);
+  if (known && known.cards.length === cards.length && known.cards.every((c, i) => c === cards[i])) return known.pieces;
+  const pieces = cut(m, cards);
+  cutReplies.set(m, { cards, pieces });
+  return pieces;
+}
+
+function cut(m: Message, cards: Message[]): ReplyPiece[] {
+  const out: ReplyPiece[] = [];
+  let start = 0;
+  const id = () => (start === 0 ? m.id : `${m.id}~${start}`);
+  for (const card of cards) {
+    const end = partAfter(m, card);
+    if (end > start) {
+      const parts = m.parts!.slice(start, end);
+      out.push({
+        id: id(),
+        sessionId: m.sessionId,
+        role: "assistant",
+        runId: null,
+        text: "",
+        parts,
+        status: "complete",
+        createdAt: m.createdAt,
+        ...(start === 0 && m.thinking ? { thinking: m.thinking } : {}),
+        whole: m,
+      });
+      start = end;
+    }
+    out.push(card);
+  }
+  if (start === 0) {
+    out.push(m);
+    return out;
+  }
+  const { parts = [], thinking: _, ...rest } = m;
+  const left = parts.slice(start);
+  out.push({ ...rest, id: id(), ...(left.length > 0 ? { parts: left } : { text: "" }), whole: m });
+  return out;
+}
+
 /** The cards still waiting for an answer. Requests decided together wait until every one of them has been answered. */
 function waitingCards(messages: Message[]): Message[] {
   const pending = messages.filter((m) => m.approval?.status === "pending");
@@ -91,39 +137,8 @@ export function placeApprovalCards(messages: Message[]): ReplyPiece[] {
   messages.forEach((m, i) => {
     if (placed.has(m)) return;
     const cards = m.role === "assistant" && m.runId !== null && replyAt.get(m.runId) === i ? byRun.get(m.runId) : null;
-    if (!cards) {
-      out.push(m);
-      return;
-    }
-    let start = 0;
-    const id = () => (start === 0 ? m.id : `${m.id}~${start}`);
-    for (const card of cards) {
-      const end = partAfter(m, card);
-      if (end > start) {
-        const parts = m.parts!.slice(start, end);
-        out.push({
-          id: id(),
-          sessionId: m.sessionId,
-          role: "assistant",
-          runId: null,
-          text: "",
-          parts,
-          status: "complete",
-          createdAt: m.createdAt,
-          ...(start === 0 && m.thinking ? { thinking: m.thinking } : {}),
-          whole: m,
-        });
-        start = end;
-      }
-      out.push(card);
-    }
-    if (start === 0) {
-      out.push(m);
-      return;
-    }
-    const { parts = [], thinking: _, ...rest } = m;
-    const left = parts.slice(start);
-    out.push({ ...rest, id: id(), ...(left.length > 0 ? { parts: left } : { text: "" }), whole: m });
+    if (cards) out.push(...cutReply(m, cards));
+    else out.push(m);
   });
   return [...out, ...waiting];
 }
