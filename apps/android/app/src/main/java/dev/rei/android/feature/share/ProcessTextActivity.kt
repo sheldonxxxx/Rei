@@ -22,16 +22,18 @@ class ProcessTextActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // A configuration change must not clip the same selection twice.
-        if (savedInstanceState != null) {
+        lifecycleScope.launch {
+            // Android may have started Rei for this selection, and the saved sign-in is still being read then.
+            if (container.sessionRepository.awaitSignedIn(RestoreWaitMs)) {
+                save()
+            } else {
+                toast(R.string.share_sign_in_body)
+            }
             finish()
-            return
         }
-        if (!container.sessionRepository.state.value.signedIn) {
-            toast(R.string.share_sign_in_body)
-            finish()
-            return
-        }
+    }
+
+    private fun save() {
         val text = parseProcessText(
             ProcessTextInput(
                 text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString(),
@@ -40,7 +42,6 @@ class ProcessTextActivity : ComponentActivity() {
         )
         if (text == null) {
             toast(R.string.process_text_blank)
-            finish()
             return
         }
         when (container.behaviorStore.state.value.textSelectionAction) {
@@ -51,18 +52,16 @@ class ProcessTextActivity : ComponentActivity() {
                         .setType("text/plain")
                         .putExtra(Intent.EXTRA_TEXT, text),
                 )
-                finish()
             }
             dev.rei.android.data.TextSelectionAction.QuickClip -> {
                 val block = clippedBlock(text, ZonedDateTime.now())
-                lifecycleScope.launch {
+                // The activity closes right away, so a rotation can neither drop this clip nor save it twice.
+                container.appScope.launch {
                     try {
                         withContext(Dispatchers.IO) { clip(block) }
                         toast(R.string.process_text_saved)
                     } catch (failure: Exception) {
                         toast(R.string.process_text_failed)
-                    } finally {
-                        finish()
                     }
                 }
             }
@@ -89,6 +88,10 @@ class ProcessTextActivity : ComponentActivity() {
     }
 
     private fun toast(message: Int) {
-        Toast.makeText(this, getString(message), Toast.LENGTH_SHORT).show()
+        Toast.makeText(applicationContext, getString(message), Toast.LENGTH_SHORT).show()
+    }
+
+    private companion object {
+        const val RestoreWaitMs = 5_000L
     }
 }

@@ -224,9 +224,22 @@ class FakeSyncStore(var ownerUrl: String? = null) : SyncStore {
     override fun libraryFile(id: String): CachedLibraryFile? = libraryFiles[id]
     override fun libraryFolder(id: String): CachedLibraryFolder? = libraryFolders[id]
 
-    override fun replaceLocalFile(localId: String, file: LibraryFile) {
-        libraryFiles.remove(localId)
+    override fun completeLibraryUpload(sent: OutboxItem, file: LibraryFile): Boolean {
+        val target = sent.targetId
+        val queue = outbox.values.filter { it.id == sent.id || (target != null && it.targetId == target && it.state != OutboxState.Done) }
+        val followUp = followUpUpload(queue, sent, file)
+        val thumb = libraryFiles[target ?: file.id]?.localThumbPath
+        if (target?.startsWith(LocalIdPrefix) == true) libraryFiles.remove(target)
         cacheLibraryFile(file)
+        libraryFiles[file.id] = libraryFiles.getValue(file.id).copy(
+            name = followUp.newName ?: file.name,
+            localCachePath = followUp.newerCopy,
+            localCacheVersionId = followUp.newerCopy?.let { file.current.versionId },
+            localThumbPath = thumb,
+        )
+        followUp.rows.forEach { outbox[it.id] = it }
+        followUp.newName?.let { enqueue(OutboxOp.LibraryRenameFile, file.id, null, OfflinePayloads.rename(RenamePayload(it))) }
+        return followUp.newName == null && outbox[sent.id]?.state == OutboxState.Done
     }
 
     override fun cacheLibraryFile(file: LibraryFile) {
@@ -234,11 +247,6 @@ class FakeSyncStore(var ownerUrl: String? = null) : SyncStore {
             file.id, file.folderId, file.name, file.current.mediaType, file.current.size, file.current.versionId,
             file.favorite, file.trashed, file.updatedAt, null, null, null,
         )
-    }
-
-    override fun setLocalPaths(fileId: String, cachePath: String?, versionId: String?, thumbPath: String?) {
-        val file = libraryFiles[fileId] ?: return
-        libraryFiles[fileId] = file.copy(localCachePath = cachePath, localCacheVersionId = versionId, localThumbPath = thumbPath)
     }
 
     override fun replaceFolderId(localId: String, serverId: String) {

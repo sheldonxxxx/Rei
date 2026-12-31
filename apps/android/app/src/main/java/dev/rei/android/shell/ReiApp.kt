@@ -269,7 +269,11 @@ internal fun ReiApp(
             WidgetLaunchTarget.OpenActivity -> navigateTopLevel(Destination.Activity)
             is WidgetLaunchTarget.OpenSpace -> opener.openSpace(target.spaceId)
             is WidgetLaunchTarget.OpenKnowledgePage -> opener.openPage(target.pageId)
-            WidgetLaunchTarget.OpenLibrary -> navigateTopLevel(Destination.Library)
+            is WidgetLaunchTarget.OpenLibrary -> {
+                target.folderId?.let(container.workspaceRepository::showFolder)
+                navigateTopLevel(Destination.Library)
+            }
+            WidgetLaunchTarget.OpenKnowledge -> navigateTopLevel(Destination.Knowledge)
         }
         onConsumeLaunch(target)
     }

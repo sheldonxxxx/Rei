@@ -4,6 +4,7 @@ import dev.rei.android.data.AttachmentRef
 import dev.rei.android.data.ChatAgent
 import dev.rei.android.data.ChatProfile
 import dev.rei.android.data.ForkKind
+import dev.rei.android.data.LocationFix
 import dev.rei.android.data.Message
 import dev.rei.android.data.MessageMention
 import dev.rei.android.data.MessagePart
@@ -209,6 +210,16 @@ private data class CachedMessageDto(
     val skills: List<SkillOption> = emptyList(),
     val replyTo: MessageReference? = null,
     val isBrief: Boolean = false,
+    val location: CachedLocationDto? = null,
+)
+
+@Serializable
+private data class CachedLocationDto(
+    val latitude: Double,
+    val longitude: Double,
+    val accuracyMeters: Double,
+    val capturedAt: Long,
+    val precision: String,
 )
 
 @Serializable
@@ -311,8 +322,19 @@ object OfflineCacheCodecs {
     fun decodeSession(raw: String): Session? =
         runCatching { json.decodeFromString(CachedSessionDto.serializer(), raw).toModel() }.getOrNull()
 
-    fun encodeMessages(messages: List<Message>): String =
-        json.encodeToString(messageListSerializer, messages.map { it.toDto() })
+    /** The newest [messages] that fit into [maxBytes], or null when not even the last one does. */
+    fun encodeNewestMessages(messages: List<Message>, maxBytes: Int): String? {
+        val kept = ArrayDeque<String>()
+        var size = 2
+        for (message in messages.asReversed()) {
+            val encoded = json.encodeToString(CachedMessageDto.serializer(), message.toDto())
+            size += encoded.encodeToByteArray().size + 1
+            if (size > maxBytes) break
+            kept.addFirst(encoded)
+        }
+        return if (kept.isEmpty() && messages.isNotEmpty()) null else kept.joinToString(",", "[", "]")
+    }
+
     fun decodeMessages(raw: String): List<Message> =
         runCatching { json.decodeFromString(messageListSerializer, raw).map { it.toModel() } }.getOrDefault(emptyList())
 
@@ -519,6 +541,7 @@ object OfflineCacheCodecs {
         skills = skills,
         replyTo = replyTo,
         isBrief = isBrief,
+        location = location?.let { CachedLocationDto(it.latitude, it.longitude, it.accuracyMeters, it.capturedAt, it.precision) },
     )
 
     private fun CachedMessageDto.toModel() = Message(
@@ -547,6 +570,7 @@ object OfflineCacheCodecs {
         skills = skills,
         replyTo = replyTo,
         isBrief = isBrief,
+        location = location?.let { LocationFix(it.latitude, it.longitude, it.accuracyMeters, it.capturedAt, it.precision) },
     )
 
     private fun SpaceSummary.toDto() = CachedSpaceSummaryDto(

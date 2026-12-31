@@ -14,7 +14,8 @@ sealed interface WidgetLaunchTarget {
     data object OpenActivity : WidgetLaunchTarget
     data class OpenSpace(val spaceId: String) : WidgetLaunchTarget
     data class OpenKnowledgePage(val pageId: String) : WidgetLaunchTarget
-    data object OpenLibrary : WidgetLaunchTarget
+    data class OpenLibrary(val folderId: String? = null) : WidgetLaunchTarget
+    data object OpenKnowledge : WidgetLaunchTarget
 }
 
 const val ACTION_WIDGET_LAUNCH = "dev.rei.android.ACTION_WIDGET_LAUNCH"
@@ -54,7 +55,11 @@ fun encodeWidgetLaunch(target: WidgetLaunchTarget): Map<String, String> = when (
         EXTRA_WIDGET_KIND to KIND_OPEN_KNOWLEDGE,
         EXTRA_WIDGET_ID to target.pageId,
     )
-    WidgetLaunchTarget.OpenLibrary -> mapOf(EXTRA_WIDGET_KIND to KIND_OPEN_LIBRARY)
+    is WidgetLaunchTarget.OpenLibrary -> buildMap {
+        put(EXTRA_WIDGET_KIND, KIND_OPEN_LIBRARY)
+        target.folderId?.takeIf { it.isNotBlank() }?.let { put(EXTRA_WIDGET_ID, it) }
+    }
+    WidgetLaunchTarget.OpenKnowledge -> mapOf(EXTRA_WIDGET_KIND to KIND_OPEN_KNOWLEDGE)
 }
 
 /** Pure decoder matching [encodeWidgetLaunch]. Returns null when action or required IDs are missing/invalid. */
@@ -69,8 +74,8 @@ fun decodeWidgetLaunch(action: String?, extras: Map<String, String?>): WidgetLau
         KIND_OPEN_AGENT -> id?.let { WidgetLaunchTarget.OpenAgent(agentId = it) }
         KIND_OPEN_ACTIVITY -> WidgetLaunchTarget.OpenActivity
         KIND_OPEN_SPACE -> id?.let { WidgetLaunchTarget.OpenSpace(spaceId = it) }
-        KIND_OPEN_KNOWLEDGE -> id?.let { WidgetLaunchTarget.OpenKnowledgePage(pageId = it) }
-        KIND_OPEN_LIBRARY -> WidgetLaunchTarget.OpenLibrary
+        KIND_OPEN_KNOWLEDGE -> id?.let { WidgetLaunchTarget.OpenKnowledgePage(pageId = it) } ?: WidgetLaunchTarget.OpenKnowledge
+        KIND_OPEN_LIBRARY -> WidgetLaunchTarget.OpenLibrary(folderId = id)
         else -> null
     }
 }

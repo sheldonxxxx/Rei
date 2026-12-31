@@ -16,7 +16,9 @@ class WidgetIntentsTest {
             WidgetLaunchTarget.OpenActivity,
             WidgetLaunchTarget.OpenSpace(spaceId = "space-1"),
             WidgetLaunchTarget.OpenKnowledgePage(pageId = "page-1"),
-            WidgetLaunchTarget.OpenLibrary,
+            WidgetLaunchTarget.OpenKnowledge,
+            WidgetLaunchTarget.OpenLibrary(),
+            WidgetLaunchTarget.OpenLibrary(folderId = "folder-1"),
         )
         for (target in targets) {
             val encoded = encodeWidgetLaunch(target)

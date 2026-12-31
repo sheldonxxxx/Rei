@@ -67,7 +67,8 @@ class MediaPreprocessor(private val context: Context, private val paths: Offline
         val original = File(paths.staging, "$localId-$displayName")
         context.stageUriBlocking(uri, original)
         val stripLocation = options.stripGps
-        if (options.preset == MediaPreset.Original && !needsScale) {
+        // Decoding keeps one frame, so an animation goes as it is.
+        if ((options.preset == MediaPreset.Original && !needsScale) || isAnimatedWebp(original.head(WebpHeaderBytes))) {
             if (stripLocation && !stripGps(original)) throw gpsStripFailed()
             createThumbnail(uri, localId, exif)
             return StagedFile(original, displayName, mimeType, thumbnailPath = thumbnailPath(localId), isImage = true)
@@ -230,6 +231,17 @@ class MediaPreprocessor(private val context: Context, private val paths: Offline
         }
     }
 
+    private fun File.head(bytes: Int): ByteArray = inputStream().use { input ->
+        val buffer = ByteArray(bytes)
+        var filled = 0
+        while (filled < bytes) {
+            val read = input.read(buffer, filled, bytes - filled)
+            if (read < 0) break
+            filled += read
+        }
+        buffer.copyOf(filled)
+    }
+
     private fun thumbnailPath(localId: String) = File(paths.thumbs, "$localId.jpg").takeIf { it.isFile }?.absolutePath
 
     private fun Context.stageUriBlocking(uri: Uri, destination: File) {
@@ -292,6 +304,16 @@ class MediaPreprocessor(private val context: Context, private val paths: Offline
             "image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif", "image/avif",
         )
     }
+}
+
+/** RIFF, size, WEBP, the VP8X chunk's name and size, and its first byte with the flags. */
+const val WebpHeaderBytes = 21
+
+/** Whether a file that starts with [header] is a WebP with the animation flag set. */
+fun isAnimatedWebp(header: ByteArray): Boolean {
+    fun tag(at: Int) = String(header, at, 4, Charsets.US_ASCII)
+    return header.size >= WebpHeaderBytes && tag(0) == "RIFF" && tag(8) == "WEBP" && tag(12) == "VP8X" &&
+        header[20].toInt() and 0x02 != 0
 }
 
 /** Longest-edge scaling that never upscales. */

@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -117,6 +118,30 @@ class SessionRepositoryTest {
             assertFalse(repo.state.value.offline)
             scope.cancel()
         }
+    }
+
+    @Test
+    fun askingWhoIsSignedInWaitsForTheSavedSignInToBeRead() = runBlocking {
+        val gate = java.util.concurrent.CountDownLatch(1)
+        val slow = object : CredentialsGateway {
+            override fun load(): SavedConnection? = SavedConnection("http://127.0.0.1:1", "tok").also { gate.await() }
+            override fun save(serverUrl: String, token: String?) = Unit
+            override fun clear() = Unit
+        }
+        val scope = CoroutineScope(SupervisorJob() + mainThread)
+        val repo = SessionRepository(scope, slow, dispatchers, isNetworkAvailable = { false }, autoRestore = false)
+        repo.restore()
+        assertFalse(repo.awaitSignedIn(50))
+        val answer = async { repo.awaitSignedIn(5_000) }
+        gate.countDown()
+        assertTrue(answer.await())
+        scope.cancel()
+
+        val nobody = CoroutineScope(SupervisorJob() + mainThread)
+        val signedOut = SessionRepository(nobody, FakeCredentials(null), dispatchers, autoRestore = false)
+        signedOut.restore()
+        assertFalse(withTimeout(2_000) { signedOut.awaitSignedIn(60_000) })
+        nobody.cancel()
     }
 
     @Test

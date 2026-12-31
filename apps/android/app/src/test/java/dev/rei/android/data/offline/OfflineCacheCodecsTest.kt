@@ -4,6 +4,7 @@ import dev.rei.android.data.AttachmentRef
 import dev.rei.android.data.ChatAgent
 import dev.rei.android.data.ChatProfile
 import dev.rei.android.data.ForkKind
+import dev.rei.android.data.LocationFix
 import dev.rei.android.data.Message
 import dev.rei.android.data.MessageMention
 import dev.rei.android.data.MessagePart
@@ -34,6 +35,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OfflineCacheCodecsTest {
@@ -147,9 +150,23 @@ class OfflineCacheCodecsTest {
             skills = listOf(SkillOption("sk1", "Plan", "desc", 2)),
             replyTo = MessageReference("m0", "user", "Original prompt"),
             isBrief = true,
+            location = LocationFix(25.033, 121.5654, 12.5, 1234L, "fine"),
         )
-        val decoded = OfflineCacheCodecs.decodeMessages(OfflineCacheCodecs.encodeMessages(listOf(message)))
+        val decoded = OfflineCacheCodecs.decodeMessages(OfflineCacheCodecs.encodeNewestMessages(listOf(message), 1 shl 20).orEmpty())
         assertEquals(listOf(message), decoded)
+    }
+
+    @Test
+    fun aLongTranscriptKeepsItsNewestMessagesWithinTheLimit() {
+        val messages = (1..100).map { Message("m$it", "assistant", "報告".repeat(5_000), "complete") }
+        val encoded = OfflineCacheCodecs.encodeNewestMessages(messages, 1024 * 1024).orEmpty()
+        assertTrue(encoded.encodeToByteArray().size <= 1024 * 1024)
+        val kept = OfflineCacheCodecs.decodeMessages(encoded)
+        assertTrue(kept.size in 30..99)
+        assertEquals(messages.takeLast(kept.size), kept)
+
+        assertEquals("[]", OfflineCacheCodecs.encodeNewestMessages(emptyList(), 1024))
+        assertNull(OfflineCacheCodecs.encodeNewestMessages(messages, 1024))
     }
 
     @Test

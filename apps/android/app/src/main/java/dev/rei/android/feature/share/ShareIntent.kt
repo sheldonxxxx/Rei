@@ -49,6 +49,10 @@ fun prefillTitle(payload: SharePayload): String? =
     payload.subject ?: firstUrl(payload.text)?.let(::linkHost) ?: payload.text
         ?.lineSequence()?.firstOrNull()?.trim()?.take(80)?.takeIf { it.isNotBlank() }
 
+/** What goes onto a page that exists: the text, or the shared title without one. A bare photo adds nothing. */
+fun appendedText(title: String, body: String, hasFiles: Boolean): String =
+    body.trim().ifEmpty { if (hasFiles) "" else title.trim() }
+
 fun prefillBody(payload: SharePayload): String = payload.text.orEmpty()
 
 /** Rei must never copy a DocumentProvider URI that points back at its own Virtual Drive. */

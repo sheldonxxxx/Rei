@@ -1,7 +1,6 @@
 package dev.rei.android.feature.share
 
 import android.content.Context
-import android.content.Intent
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -9,8 +8,10 @@ import dev.rei.android.R
 import dev.rei.android.data.offline.CachedKnowledgeNode
 import dev.rei.android.data.offline.CachedLibraryFolder
 import dev.rei.android.data.offline.OfflineStore
+import dev.rei.android.feature.widgets.WidgetLaunchTarget
+import dev.rei.android.feature.widgets.widgetLaunchIntent
 
-/** A Direct Share destination. The id travels in [ShareActivity.EXTRA_SHORTCUT_ID]. */
+/** A Direct Share destination. */
 data class DirectShareTarget(
     val id: String,
     val label: String,
@@ -56,6 +57,16 @@ fun directShareTargets(
     return result.take(4)
 }
 
+/**
+ * What a tap on the shortcut itself opens. Launchers list these under the app icon too; the share sheet does not use
+ * this, it sends the shared content to [ShareActivity] with the shortcut's id.
+ */
+fun launchTarget(target: DirectShareTarget): WidgetLaunchTarget = when {
+    target.knowledgePageId != null -> WidgetLaunchTarget.OpenKnowledgePage(target.knowledgePageId)
+    target.libraryFolderId != null -> WidgetLaunchTarget.OpenLibrary(target.libraryFolderId)
+    else -> WidgetLaunchTarget.OpenKnowledge
+}
+
 object ShortcutIds {
     const val KnowledgeInbox = "knowledge:inbox"
     const val KnowledgePage = "knowledge:"
@@ -82,11 +93,7 @@ object DirectShareManager {
                 .setCategories(setOf(target.category))
                 .setLongLived(true)
                 .setRank(index)
-                .setIntent(
-                    Intent(context, ShareActivity::class.java)
-                        .setAction(Intent.ACTION_SEND)
-                        .putExtra(ShareActivity.EXTRA_SHORTCUT_ID, target.id),
-                )
+                .setIntent(widgetLaunchIntent(context, launchTarget(target)))
                 .build()
         }
         // Replace the whole set so an unpinned page or renamed folder does not leave a stale target behind.

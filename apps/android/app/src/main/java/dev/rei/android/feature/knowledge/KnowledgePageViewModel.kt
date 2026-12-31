@@ -29,6 +29,7 @@ import dev.rei.android.data.offline.OutboxOp
 import dev.rei.android.data.offline.OutboxState
 import dev.rei.android.data.offline.SyncEngine
 import dev.rei.android.data.offline.SyncScheduler
+import dev.rei.android.data.offline.asUnconfirmed
 import dev.rei.android.data.addTag
 import dev.rei.android.data.createKnowledgePage
 import dev.rei.android.data.knowledgePage
@@ -636,12 +637,12 @@ class KnowledgePageViewModel(
                         )
                     }
                 } else if (offlineFailure(failure)) {
-                    saveOffline(current, draft, baseRevision)
+                    saveOffline(current, draft, baseRevision, unanswered = true)
                 } else {
                     mutable.update { it.copy(saving = false, saveError = failure.asUiText(UiText.Resource(R.string.knowledge_page_err_save))) }
                 }
             } catch (failure: Exception) {
-                if (offlineFailure(failure)) saveOffline(current, draft, baseRevision)
+                if (offlineFailure(failure)) saveOffline(current, draft, baseRevision, unanswered = true)
                 else mutable.update { it.copy(saving = false, saveError = failure.asUiText(UiText.Resource(R.string.knowledge_page_err_save))) }
             }
         }
@@ -656,8 +657,11 @@ class KnowledgePageViewModel(
         }
     }
 
-    /** Queues the draft locally and lets the worker retry it; the editor stays open and says so. */
-    private suspend fun saveOffline(current: PageUiState, draft: PageDraft, baseRevision: Int?) {
+    /**
+     * Queues the draft locally and lets the worker retry it; the editor stays open and says so. [unanswered] means the
+     * server was just asked to save it and may have done so.
+     */
+    private suspend fun saveOffline(current: PageUiState, draft: PageDraft, baseRevision: Int?, unanswered: Boolean = false) {
         val store = offlineStore
         if (store == null) {
             mutable.update { it.copy(saving = false, saveError = UiText.Resource(R.string.knowledge_page_err_save)) }
@@ -668,15 +672,14 @@ class KnowledgePageViewModel(
             return
         }
         val page = current.page
-        val payload = OfflinePayloads.knowledge(
-            KnowledgeWritePayload(
-                title = draft.title,
-                description = draft.description,
-                body = draft.body,
-                tags = draft.tags,
-                parentId = if (page == null) parentId else null,
-            ),
+        val write = KnowledgeWritePayload(
+            title = draft.title,
+            description = draft.description,
+            body = draft.body,
+            tags = draft.tags,
+            parentId = if (page == null) parentId else null,
         )
+        val payload = OfflinePayloads.knowledge(write)
         val queuedId = if (page == null) savedStateHandle.get<String>(KeyQueuedCreate) else null
         var newQueuedCreateId: String? = null
         var adoptedCreatedPage: KnowledgePageData? = null
@@ -708,10 +711,18 @@ class KnowledgePageViewModel(
                     adoptedCreatedPage = adoptedOfflineSavePage(targetId, parentId, created, draft, revision)
                     return@withContext
                 }
+                val queued = existing?.let { OfflinePayloads.decodeKnowledge(it.payloadJson) }
+                val unconfirmed = when {
+                    unanswered -> write.asUnconfirmed()
+                    queued?.unconfirmed != null -> queued.unconfirmed
+                    existing?.lastError != null -> queued?.asUnconfirmed()
+                    else -> null
+                }
+                val create = OfflinePayloads.knowledge(write.copy(unconfirmed = unconfirmed))
                 if (existing != null) {
-                    store.rewritePayload(existing.id, OutboxOp.KnowledgeCreate, payload, null)
+                    store.rewritePayload(existing.id, OutboxOp.KnowledgeCreate, create, null)
                 } else {
-                    newQueuedCreateId = store.enqueue(OutboxOp.KnowledgeCreate, null, null, payload)
+                    newQueuedCreateId = store.enqueue(OutboxOp.KnowledgeCreate, null, null, create)
                 }
             } else {
                 val revision = baseRevision ?: page.revision

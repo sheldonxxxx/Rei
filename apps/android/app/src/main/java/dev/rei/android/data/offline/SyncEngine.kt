@@ -1,5 +1,6 @@
 package dev.rei.android.data.offline
 
+import dev.rei.android.data.KnowledgePageData
 import dev.rei.android.data.ReiApi
 import dev.rei.android.data.ReiApiException
 import dev.rei.android.data.fileUploadBody
@@ -55,6 +56,10 @@ private class FolderNotSynced(val folderId: String) : Exception()
 
 /** What an item changes. A new page, or a clip for the inbox, has no id yet and stands alone. */
 private val OutboxItem.subject: String get() = targetId ?: id
+
+/** Text as the server keeps it: titles and descriptions on one line, bodies with plain line ends. */
+private fun String.oneLine() = replace(Regex("\\s+"), " ").trim()
+private fun String.stored() = replace("\r\n", "\n")
 
 /** How often the server may answer an item with an error of its own before the person is asked. */
 private const val MaxAttempts = 5
@@ -237,13 +242,15 @@ class SyncEngine(
                 // A previous attempt committed and recorded its page. Do not create a second copy on retry.
                 if (item.targetId != null) return store.markDoneIfUnchanged(item.id, item)
                 val payload = OfflinePayloads.decodeKnowledge(item.payloadJson)
-                val page = api.createKnowledgePage(
-                    payload.title.ifBlank { defaultNoteTitle },
-                    payload.description,
-                    payload.body,
-                    payload.tags,
-                    payload.parentId,
-                )
+                val title = payload.title.ifBlank { defaultNoteTitle }
+                // An earlier attempt got no answer, so it may have made the page. Then this one continues on it.
+                val sent = payload.unconfirmed ?: payload.takeIf { item.lastError != null }?.asUnconfirmed()
+                val made = sent?.let { findSentPage(api, it.copy(title = it.title.ifBlank { defaultNoteTitle }), payload.parentId) }
+                val page = when {
+                    made == null -> api.createKnowledgePage(title, payload.description, payload.body, payload.tags, payload.parentId)
+                    made.holds(title, payload) -> made
+                    else -> api.saveKnowledgePage(made.id, made.revision, title, payload.description, payload.body, payload.tags)
+                }
                 item.stagedFilePath?.let { File(it).deleteQuietly() }
                 store.completeKnowledgeCreate(item.id, item, page)
             }
@@ -259,23 +266,22 @@ class SyncEngine(
                 val payload = OfflinePayloads.decodeKnowledge(item.payloadJson)
                 val current = api.knowledgePage(pageId)
                 val block = payload.appendText.trim('\n').trimEnd()
-                if (block.isNotEmpty() && current.body.trimEnd().endsWith(block)) {
-                    // A previous attempt committed but its response was lost; applying it again would duplicate the clip.
+                // A previous attempt can have committed with its response lost; applying it again would duplicate the clip.
+                val appended = if (current.body.trimEnd().endsWith(block)) current.body else appendBlock(current.body, block)
+                val tags = mergeTags(current.tags, payload.tags)
+                if (appended == current.body && tags == current.tags) {
                     store.applyKnowledgeServerPage(current)
                     return store.markDoneIfUnchanged(item.id, item)
                 }
-                val appended = appendBlock(current.body, payload.appendText)
-                val page = api.saveKnowledgePage(pageId, current.revision, current.title, current.description, appended, current.tags)
+                val page = api.saveKnowledgePage(pageId, current.revision, current.title, current.description, appended, tags)
                 store.applyKnowledgeServerPage(page)
                 store.markDoneIfUnchanged(item.id, item)
             }
             OutboxOp.LibraryUploadNew -> {
                 uploadNew(api, item)
-                store.markDoneIfUnchanged(item.id, item)
             }
             OutboxOp.LibraryUploadVersion -> {
                 uploadVersion(api, item)
-                store.markDoneIfUnchanged(item.id, item)
             }
             OutboxOp.LibraryCreateFolder -> {
                 val payload = OfflinePayloads.decodeFolder(item.payloadJson) ?: error("missing folder payload")
@@ -314,11 +320,20 @@ class SyncEngine(
         }
     }
 
-    private suspend fun uploadNew(api: ReiApi, item: OutboxItem) {
+    private suspend fun findSentPage(api: ReiApi, sent: UnconfirmedPage, parentId: String?): KnowledgePageData? =
+        api.knowledgeTree()
+            .filter { it.trashedAt == null && it.parentId == parentId && it.title == sent.title.oneLine() }
+            .firstNotNullOfOrNull { node ->
+                api.knowledgePage(node.id).takeIf { it.description == sent.description.oneLine() && it.body == sent.body.stored() }
+            }
+
+    private fun KnowledgePageData.holds(title: String, payload: KnowledgeWritePayload): Boolean =
+        this.title == title.oneLine() && description == payload.description.oneLine() && body == payload.body.stored() &&
+            tags == payload.tags
+
+    private suspend fun uploadNew(api: ReiApi, item: OutboxItem): Boolean {
         val payload = OfflinePayloads.decodeUpload(item.payloadJson) ?: error("missing upload payload")
         val file = stagedFile(item)
-        val localId = payload.localId.ifBlank { item.targetId.orEmpty() }
-        val thumb = localId.takeIf { it.isNotBlank() }?.let { store.libraryFile(it)?.localThumbPath }
         val folder = payload.folderId?.let { store.libraryFolder(it)?.id ?: it }
         if (folder?.startsWith(LocalIdPrefix) == true) throw FolderNotSynced(folder)
         val query = folder?.let { mapOf("folder" to it) } ?: emptyMap()
@@ -328,13 +343,10 @@ class SyncEngine(
             fileUploadBody(file, payload.mimeType),
             query,
         )
-        val uploaded = body.obj("file").libraryFile()
-        if (localId.isNotBlank()) store.replaceLocalFile(localId, uploaded) else store.cacheLibraryFile(uploaded)
-        store.setLocalPaths(uploaded.id, null, null, thumb)
-        file.deleteQuietly()
+        return store.completeLibraryUpload(item, body.obj("file").libraryFile()).also { file.deleteQuietly() }
     }
 
-    private suspend fun uploadVersion(api: ReiApi, item: OutboxItem) {
+    private suspend fun uploadVersion(api: ReiApi, item: OutboxItem): Boolean {
         val id = item.targetId ?: error("missing file id")
         val payload = OfflinePayloads.decodeUpload(item.payloadJson) ?: error("missing upload payload")
         val file = stagedFile(item)
@@ -345,10 +357,7 @@ class SyncEngine(
             fileUploadBody(file, payload.mimeType),
             mapOf("baseVersionId" to base),
         )
-        val uploaded = body.obj("file").libraryFile()
-        store.cacheLibraryFile(uploaded)
-        store.setLocalPaths(uploaded.id, null, null, store.libraryFile(uploaded.id)?.localThumbPath)
-        file.deleteQuietly()
+        return store.completeLibraryUpload(item, body.obj("file").libraryFile()).also { file.deleteQuietly() }
     }
 
     /** The private copy to send. Without it the upload can never succeed, so it must not look like a lost connection. */
@@ -368,6 +377,12 @@ class SyncEngine(
                 val pageId = item.targetId ?: runCatching { api.knowledgeTree().firstOrNull { it.inbox }?.id }.getOrNull()
                 if (pageId != null) {
                     val server = runCatching { api.knowledgePage(pageId) }.getOrNull()
+                    val payload = OfflinePayloads.decodeKnowledge(item.payloadJson)
+                    if (item.op == OutboxOp.KnowledgeSave && server?.holds(payload.title, payload) == true) {
+                        // The save went through earlier and only its answer was lost.
+                        store.completeKnowledgeSave(item.id, item, server)
+                        return
+                    }
                     if (server != null) {
                         if (store.knowledgeBody(pageId) == null) store.applyKnowledgeServerPage(server)
                         store.markKnowledgeConflict(pageId, server.body, server.revision)

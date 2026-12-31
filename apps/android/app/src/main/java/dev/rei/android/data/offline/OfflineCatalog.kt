@@ -52,6 +52,7 @@ class OfflineCatalog(
     private val chatPrefetchGate = Mutex()
     private val spacePrefetchGate = Mutex()
     private val lastFolderSync = ConcurrentHashMap<String?, Long>()
+    private val lastFolderFailure = ConcurrentHashMap<String, Long>()
     private var started = false
 
     fun start() {
@@ -114,6 +115,17 @@ class OfflineCatalog(
 
     fun isStale(folderId: String?): Boolean =
         clock() - (lastFolderSync[folderId ?: ""] ?: 0L) > StaleAfterMs
+
+    /**
+     * Starts a refresh of a folder not listed lately, and says whether one is on its way. A folder that just failed
+     * waits a little: its watchers ask again as soon as they hear the refresh ended.
+     */
+    fun refreshIfStale(folderId: String?): Boolean {
+        if (!isStale(folderId) || clock() - (lastFolderFailure[folderId ?: ""] ?: 0L) < RetryAfterMs) return false
+        if (session.currentApi == null) return false
+        refreshInBackground(folderId)
+        return true
+    }
 
     fun refreshInBackground(folderId: String? = null) {
         val api = session.currentApi ?: return
@@ -289,7 +301,9 @@ class OfflineCatalog(
             } catch (failure: CancellationException) {
                 throw failure
             } catch (_: Exception) {
-                // Keep the cache.
+                // Keep the cache, and let whoever shows this folder as loading know that it ended.
+                lastFolderFailure[folderId ?: ""] = clock()
+                onLibraryRefreshed(folderId)
             }
         }
     }
@@ -306,6 +320,7 @@ class OfflineCatalog(
 
     companion object {
         const val StaleAfterMs = 60_000L
+        const val RetryAfterMs = 15_000L
         private const val MaxCachedLibraryFiles = 10_000
         private const val MaxPrefetchedPages = 100
         private const val MaxPrefetchedChats = 8

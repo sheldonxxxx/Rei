@@ -5,8 +5,11 @@ import dev.rei.android.ui.UiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /** An Undo action hosted in [WorkspaceRepository] so it outlives the screen and rotation that raised the snackbar. */
@@ -45,6 +48,18 @@ class WorkspaceRepository(
 
     fun notifyPagesChanged() {
         pagesFlow.tryEmit(Unit)
+    }
+
+    /** The Library folder a launcher shortcut asked for, until the Library shows it. */
+    private val folderRequest = MutableStateFlow<String?>(null)
+    val requestedFolder: StateFlow<String?> = folderRequest.asStateFlow()
+
+    fun showFolder(id: String) {
+        folderRequest.value = id
+    }
+
+    fun folderShown(id: String) {
+        folderRequest.compareAndSet(id, null)
     }
 
     fun showNotice(message: String, undo: UndoAction? = null) =

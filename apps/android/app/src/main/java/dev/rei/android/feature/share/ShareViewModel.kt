@@ -1,6 +1,8 @@
 package dev.rei.android.feature.share
 
+import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -24,6 +26,7 @@ import dev.rei.android.data.offline.StagedFile
 import dev.rei.android.data.offline.deleteQuietly
 import dev.rei.android.data.offline.SyncScheduler
 import dev.rei.android.data.offline.localId
+import dev.rei.android.data.offline.mergeTags
 import dev.rei.android.data.ChatCatalogRepository
 import dev.rei.android.data.SessionRepository
 import dev.rei.android.data.AppBehaviorStore
@@ -81,6 +84,8 @@ data class ShareUiState(
     val stripGps: Boolean = true,
     val staging: Boolean = false,
     val error: UiText? = null,
+    /** Set once everything is queued: the sheet closes. */
+    val finished: ShareResult? = null,
 ) {
     val hasFiles get() = payload?.streams?.isNotEmpty() == true
     val canSave: Boolean
@@ -90,6 +95,8 @@ data class ShareUiState(
             ShareTab.Chat -> true
         }
 }
+
+enum class ShareResult { Saved, OpenChat }
 
 /** One destination's worth of state and the staging/enqueue work each tab needs. */
 class ShareViewModel(
@@ -173,13 +180,7 @@ class ShareViewModel(
 
     fun setTab(tab: ShareTab) = mutable.update { it.copy(tab = tab, error = null) }
 
-    fun setTarget(target: KnowledgeTarget) {
-        val title = when (target) {
-            is KnowledgeTarget.Page -> mutable.value.nodes.firstOrNull { it.id == target.id }?.title ?: mutable.value.title
-            else -> mutable.value.title
-        }
-        mutable.update { it.copy(target = target, title = if (target == KnowledgeTarget.New) it.title else title) }
-    }
+    fun setTarget(target: KnowledgeTarget) = mutable.update { it.copy(target = target) }
 
     fun setTitle(value: String) = mutable.update { it.copy(title = value) }
 
@@ -225,40 +226,42 @@ class ShareViewModel(
 
     fun dismissError() = mutable.update { it.copy(error = null) }
 
-    /** Stages first, then enqueues. [onSaved] finishes the sheet; [onError] leaves it open with the reason. */
-    fun save(onSaved: (UiText) -> Unit, onError: (UiText) -> Unit, onOpenChat: () -> Unit) {
+    /**
+     * Stages first, then enqueues, in the application's scope: copying a long video goes on when the person switches
+     * apps. The outcome is a toast, and [ShareUiState.finished] or [ShareUiState.error] for a sheet that is still open.
+     */
+    fun save() {
         val current = mutable.value
         if (current.staging) return
         if (session.state.value.signedIn.not()) {
-            onError(UiText.Resource(R.string.share_sign_in_body))
+            toast(UiText.Resource(R.string.share_sign_in_body))
             return
         }
         mutable.update { it.copy(staging = true, error = null) }
-        viewModelScope.launch {
+        val grants = holdGrants(current.payload?.streams.orEmpty())
+        container.appScope.launch {
             try {
-                when (current.tab) {
+                val message = when (current.tab) {
                     ShareTab.Knowledge -> {
-                        withContext(Dispatchers.IO) { saveKnowledge(current) }
-                        val filesOnly = current.body.isBlank() && current.title.isBlank() && current.hasFiles
-                        onSaved(
-                            UiText.Resource(
-                                when {
-                                    filesOnly -> R.string.share_saved_library
-                                    current.hasFiles -> R.string.share_saved_knowledge_files
-                                    else -> R.string.share_saved_knowledge
-                                },
-                            ),
-                        )
+                        val wrote = withContext(Dispatchers.IO) { saveKnowledge(current) }
+                        when {
+                            !wrote -> R.string.share_saved_library
+                            current.hasFiles -> R.string.share_saved_knowledge_files
+                            else -> R.string.share_saved_knowledge
+                        }
                     }
                     ShareTab.Library -> {
                         withContext(Dispatchers.IO) { saveLibrary(current) }
-                        onSaved(UiText.Resource(R.string.share_saved_library))
+                        R.string.share_saved_library
                     }
                     ShareTab.Chat -> {
                         saveChat(current)
-                        onSaved(UiText.Resource(R.string.share_saved_chat))
-                        onOpenChat()
+                        R.string.share_saved_chat
                     }
+                }
+                toast(UiText.Resource(message))
+                mutable.update {
+                    it.copy(finished = if (current.tab == ShareTab.Chat) ShareResult.OpenChat else ShareResult.Saved)
                 }
             } catch (failure: CancellationException) {
                 throw failure
@@ -268,39 +271,51 @@ class ShareViewModel(
                     ?: UiText.Resource(R.string.common_try_again)
                 val message = UiText.Resource(R.string.share_staging_failed, detail)
                 mutable.update { it.copy(error = message) }
-                onError(message)
+                toast(message)
             } finally {
+                grants.forEach { uri ->
+                    runCatching { container.appContext.revokeUriPermission(container.appContext.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                }
                 mutable.update { it.copy(staging = false) }
             }
         }
     }
 
-    private suspend fun saveKnowledge(current: ShareUiState) {
-        val body = current.body.trim().ifBlank {
-            if (current.target == KnowledgeTarget.New) "" else current.title.trim()
-        }
-        val title = current.title.trim().ifBlank {
-            prefillTitle(payload) ?: body.lineSequence().firstOrNull()?.take(80) ?: ""
-        }
-        val filesOnly = body.isBlank() && title.isBlank() && current.payload?.streams?.isNotEmpty() == true
-        if (title.isBlank() && body.isBlank() && current.payload?.streams.isNullOrEmpty()) {
-            throw ShareFailure(UiText.Resource(R.string.share_nothing), "nothing_to_save")
-        }
+    /** Access to a shared file ends with the activity it was shared to. Rei passes its own on to itself for the copying. */
+    private fun holdGrants(streams: List<String>): List<Uri> = streams.map(Uri::parse).filter { uri ->
+        runCatching {
+            container.appContext.grantUriPermission(container.appContext.packageName, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }.isSuccess
+    }
+
+    private fun toast(message: UiText) {
+        Toast.makeText(container.appContext, message.asString(container.appContext), Toast.LENGTH_SHORT).show()
+    }
+
+    /** Returns whether Knowledge changes; files alone go to the Library only. */
+    private suspend fun saveKnowledge(current: ShareUiState): Boolean {
+        val hasFiles = current.hasFiles
+        val target = current.target
+        val body = if (target == KnowledgeTarget.New) current.body.trim() else appendedText(current.title, current.body, hasFiles)
+        val title = current.title.trim().ifBlank { prefillTitle(payload) ?: body.lineSequence().firstOrNull()?.take(80) ?: "" }
+        val tags = if (target == KnowledgeTarget.Inbox) emptyList() else current.tags
+        val writes = body.isNotEmpty() || if (target == KnowledgeTarget.New) title.isNotEmpty() else tags.isNotEmpty()
+        if (!writes && !hasFiles) throw ShareFailure(UiText.Resource(R.string.share_nothing), "nothing_to_save")
         // Stage files first: a staging failure must not leave a queued Knowledge edit behind for a retry to duplicate.
-        if (current.payload?.streams?.isNotEmpty() == true) saveLibrary(current)
-        if (!filesOnly) when (val target = current.target) {
+        if (hasFiles) saveLibrary(current)
+        if (writes) when (target) {
             KnowledgeTarget.New -> store.enqueue(
                 OutboxOp.KnowledgeCreate,
                 targetId = null,
                 baseRevision = null,
                 payloadJson = OfflinePayloads.knowledge(
-                    KnowledgeWritePayload(title = title, body = body, tags = current.tags, parentId = current.newParentId),
+                    KnowledgeWritePayload(title = title, body = body, tags = tags, parentId = current.newParentId),
                 ),
             )
-            is KnowledgeTarget.Page -> appendToPage(target.id, body)
+            is KnowledgeTarget.Page -> appendToPage(target.id, body, tags)
             KnowledgeTarget.Inbox -> {
                 val inbox = store.inboxNode()
-                if (inbox != null) appendToPage(inbox.id, body) else {
+                if (inbox != null) appendToPage(inbox.id, body, tags) else {
                     store.enqueue(
                         OutboxOp.KnowledgeAppend,
                         targetId = null,
@@ -311,21 +326,24 @@ class ShareViewModel(
             }
         }
         SyncScheduler.enqueue(container.appContext, requiresUnmetered = false)
+        return writes
     }
 
-    private fun appendToPage(pageId: String, body: String) {
+    private fun appendToPage(pageId: String, body: String, tags: List<String>) {
         val node = store.knowledgeNode(pageId)
         val cached = store.knowledgeBody(pageId)
         val text = block(body)
         if (cached != null) {
             val appended = if (cached.body.isBlank()) text.trim() else cached.body.trimEnd() + text
-            store.writeKnowledgeDraft(pageId, node?.title.orEmpty(), node?.description.orEmpty(), appended, cached.tags, cached.baseRevision)
+            store.writeKnowledgeDraft(
+                pageId, node?.title.orEmpty(), node?.description.orEmpty(), appended, mergeTags(cached.tags, tags), cached.baseRevision,
+            )
         }
         store.enqueue(
             OutboxOp.KnowledgeAppend,
             targetId = pageId,
             baseRevision = (cached?.baseRevision ?: node?.revision)?.toString(),
-            payloadJson = OfflinePayloads.knowledge(KnowledgeWritePayload(appendText = text)),
+            payloadJson = OfflinePayloads.knowledge(KnowledgeWritePayload(appendText = text, tags = tags)),
         )
     }
 
@@ -336,8 +354,14 @@ class ShareViewModel(
     }
 
     private suspend fun saveLibrary(current: ShareUiState) {
+        val owner = store.ownerServerUrl()
         val staged = stageFiles(current)
         if (staged.isEmpty()) throw ShareFailure(UiText.Resource(R.string.share_nothing), "nothing_to_save")
+        // Signing out or changing servers drops queued work, and this with it.
+        if (store.ownerServerUrl() != owner) {
+            staged.forEach { it.file.deleteQuietly() }
+            throw ShareFailure(UiText.Resource(R.string.share_sign_in_body), "account_changed")
+        }
         val settings = behavior.state.value
         var unmetered = false
         for (file in staged) {

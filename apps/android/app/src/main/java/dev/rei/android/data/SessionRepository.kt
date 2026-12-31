@@ -26,9 +26,11 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Auth, connection, and global-stream status exposed to the app shell and connect screen (never carries [ReiApi]). */
 data class SessionState(
@@ -145,6 +147,13 @@ class SessionRepository(
             }
         }
     }
+
+    /**
+     * Whether someone is signed in, once the saved sign-in has been read. Android may have started the app just now for
+     * the caller, and until then nobody seems to be.
+     */
+    suspend fun awaitSignedIn(timeoutMs: Long): Boolean =
+        withTimeoutOrNull(timeoutMs) { state.first { it.signedIn || !it.restoring } }?.signedIn ?: current.signedIn
 
     fun connect(serverUrl: String) = runAuthOperation {
         val candidate = apiFactory(serverUrl, null)

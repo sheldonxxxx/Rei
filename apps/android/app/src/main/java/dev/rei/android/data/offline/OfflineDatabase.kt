@@ -103,6 +103,7 @@ class OfflineDatabase(context: Context) : SQLiteOpenHelper(context.applicationCo
         db.execSQL("CREATE INDEX index_outbox_state ON sync_outbox(state, created_at)")
         createV2Tables(db)
         createV3Tables(db)
+        createV4Tables(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -115,6 +116,18 @@ class OfflineDatabase(context: Context) : SQLiteOpenHelper(context.applicationCo
         if (oldVersion < 3) {
             createV3Tables(db)
         }
+        if (oldVersion < 4) {
+            createV4Tables(db)
+        }
+    }
+
+    /**
+     * Other apps keep the document ids and versions they were given. `library_ids` leads a provisional id to the one the
+     * server gave, and `library_versions` leads what an edit started from to the version this phone's own upload made.
+     */
+    private fun createV4Tables(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS library_ids (local_id TEXT PRIMARY KEY, server_id TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS library_versions (base TEXT PRIMARY KEY, version_id TEXT NOT NULL)")
     }
 
     private fun createV3Tables(db: SQLiteDatabase) {
@@ -217,6 +230,6 @@ class OfflineDatabase(context: Context) : SQLiteOpenHelper(context.applicationCo
 
     companion object {
         const val Name = "rei_offline.db"
-        const val Version = 3
+        const val Version = 4
     }
 }

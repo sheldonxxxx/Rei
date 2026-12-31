@@ -118,7 +118,18 @@ data class KnowledgeWritePayload(
     val tags: List<String> = emptyList(),
     val parentId: String? = null,
     val appendText: String = "",
+    /** For a new page: what was already sent without an answer coming back. The server may hold it as a page. */
+    val unconfirmed: UnconfirmedPage? = null,
 )
+
+@Serializable
+data class UnconfirmedPage(val title: String, val description: String, val body: String)
+
+fun KnowledgeWritePayload.asUnconfirmed() = UnconfirmedPage(title, description, body)
+
+/** [added] after [tags], leaving out what is there in any case. */
+fun mergeTags(tags: List<String>, added: List<String>): List<String> =
+    tags + added.filterNot { new -> tags.any { it.equals(new, ignoreCase = true) } }
 
 @Serializable
 data class LibraryUploadPayload(
