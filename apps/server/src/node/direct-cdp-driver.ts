@@ -86,6 +86,11 @@ import {
 } from "./browser-page-scripts.ts";
 import { installSaveFilePicker } from "./browser-save-picker.ts";
 
+const SCREENCAST_INITIAL_MS = 500;
+const SCREENCAST_HIDDEN_POLL_MS = 500;
+const SCREENCAST_NUDGE_MS = 100;
+const SCREENCAST_CAPTURE_TIMEOUT_MS = 5_000;
+
 export interface DirectCdpDriverOptions {
   source: TabSource;
   log: Logger;
@@ -97,6 +102,8 @@ export interface DirectCdpDriverOptions {
   guardMs?: number;
   /** How often a window's url and title are looked at (default 1.5 s). */
   pollMs?: number;
+  /** How often a hidden/unfocused tab's live preview polls screenshots (default 500 ms). */
+  screencastPollMs?: number;
 }
 
 interface Rect {
@@ -162,6 +169,20 @@ interface FileChooserOpened {
   frameId?: string;
 }
 
+interface ScreencastState {
+  onFrame: (jpeg: Uint8Array) => void;
+  viewport: Viewport | undefined;
+  timer: NodeJS.Timeout | undefined;
+  pollTimer: NodeJS.Timeout | undefined;
+  pollAt: number | undefined;
+  frames: number;
+  visible: boolean | undefined;
+  capturing: boolean;
+  captureAgain: boolean;
+  unchanged: number;
+  lastCapturedData: string | undefined;
+}
+
 interface WindowState {
   key: string;
   tabId: string;
@@ -197,14 +218,7 @@ interface WindowState {
   downloadHints: DownloadHint[];
   lastInterceptedDownloadAt?: number;
   lastInterceptedDownloadName?: string;
-  screencast:
-    | {
-        onFrame: (jpeg: Uint8Array) => void;
-        viewport: Viewport | undefined;
-        timer: NodeJS.Timeout | undefined;
-        frames: number;
-      }
-    | undefined;
+  screencast: ScreencastState | undefined;
   closing: boolean;
   lastAgentActionAt: number;
   downloadArmedAt?: number;
@@ -541,7 +555,8 @@ function decodeKeySpec(spec: string): {
 }
 
 export class DirectCdpDriver implements BrowserDriver {
-  readonly #opts: Required<Pick<DirectCdpDriverOptions, "guardMs" | "pollMs">> & DirectCdpDriverOptions;
+  readonly #opts: Required<Pick<DirectCdpDriverOptions, "guardMs" | "pollMs" | "screencastPollMs">> &
+    DirectCdpDriverOptions;
   /** Logs a step that may fail without harm at debug level, then carries on (`tolerate` in util/log.ts). */
   readonly #tolerated: (error: unknown) => undefined;
   readonly #listeners = new Set<(event: DriverEvent) => void>();
@@ -554,7 +569,7 @@ export class DirectCdpDriver implements BrowserDriver {
   #stopped = false;
 
   constructor(opts: DirectCdpDriverOptions) {
-    this.#opts = { guardMs: 30_000, pollMs: 1_500, ...opts };
+    this.#opts = { guardMs: 30_000, pollMs: 1_500, screencastPollMs: SCREENCAST_HIDDEN_POLL_MS, ...opts };
     this.#tolerated = tolerate(this.#opts.log, "browser.step_tolerated", { driver: "direct" });
     this.#off = [
       this.#opts.source.onEvent((tabId, method, params, sessionId) =>
@@ -705,22 +720,26 @@ export class DirectCdpDriver implements BrowserDriver {
         } else {
           this.#retireFrame(win, frame.id);
         }
+        this.#nudgeScreencast(win);
         break;
       }
       case "Page.navigatedWithinDocument": {
         if (typeof p.frameId === "string" && p.frameId === win.mainFrameId && typeof p.url === "string") {
           win.url = p.url;
           void this.#look(win);
+          this.#nudgeScreencast(win);
         }
         break;
       }
       case "Page.loadEventFired":
       case "Page.domContentEventFired":
         void this.#look(win);
+        this.#nudgeScreencast(win);
         break;
       case NET_QUIET_EVENT:
         win.netQuietSeen = true;
         this.#wakeNetQuiet(win);
+        this.#nudgeScreencast(win);
         break;
       case "Runtime.bindingCalled": {
         if (p.name === win.downloadBinding && typeof p.payload === "string") {
@@ -741,6 +760,9 @@ export class DirectCdpDriver implements BrowserDriver {
         break;
       case "Page.screencastFrame":
         this.#onScreencastFrame(win, p);
+        break;
+      case "Page.screencastVisibilityChanged":
+        this.#onScreencastVisibilityChanged(win, p);
         break;
       default:
         break;
@@ -1368,6 +1390,7 @@ export class DirectCdpDriver implements BrowserDriver {
       // Give the renderer a frame to process the input event (and its page handlers) before focus emulation is lifted.
       await this.#afterPaint(win);
       await this.#send(win, "Emulation.setFocusEmulationEnabled", { enabled: false }).catch(this.#tolerated);
+      this.#nudgeScreencast(win);
     }
   }
 
@@ -1657,18 +1680,137 @@ export class DirectCdpDriver implements BrowserDriver {
     const state = win.screencast;
     if (!state) return;
     if (typeof params.sessionId === "number") {
-      void this.#send(win, "Page.screencastFrameAck", { sessionId: params.sessionId }).catch(this.#tolerated);
+      void this.#send(win, "Page.screencastFrameAck", { sessionId: params.sessionId }, undefined, {
+        background: true,
+      }).catch(this.#tolerated);
     }
+    // During fallback captureScreenshot, Chrome temporarily emits transient (sometimes pre-paint) screencast frames.
+    if (state.capturing) return;
     state.frames++;
+    state.lastCapturedData = undefined;
+    state.unchanged = 0;
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = undefined;
+    }
     this.#noteViewport(win, state);
     if (typeof params.data === "string" && params.data.length > 0) {
       state.onFrame(Buffer.from(params.data, "base64"));
     }
   }
 
-  #noteViewport(win: WindowState, state: NonNullable<WindowState["screencast"]>): void {
+  #onScreencastVisibilityChanged(win: WindowState, params: Record<string, unknown>): void {
+    const state = win.screencast;
+    if (!state || typeof params.visible !== "boolean") return;
+    state.visible = params.visible;
+    if (params.visible) {
+      // Ignore the transient visible:true Chrome emits while our own captureScreenshot runs.
+      if (!state.capturing) {
+        this.#clearScreencastPoll(state);
+        state.captureAgain = false;
+        state.unchanged = 0;
+        state.lastCapturedData = undefined;
+      }
+      return;
+    }
+    if (state.timer) {
+      clearTimeout(state.timer);
+      state.timer = undefined;
+    }
+    if (state.capturing) return;
+    const delay =
+      state.frames === 0
+        ? 0
+        : state.captureAgain
+          ? Math.min(SCREENCAST_NUDGE_MS, this.#opts.screencastPollMs)
+          : this.#hiddenPollDelay(state);
+    this.#scheduleScreencastPoll(win, state, delay);
+  }
+
+  #hiddenPollDelay(state: ScreencastState): number {
+    return state.unchanged >= 2 ? this.#opts.screencastPollMs * 2 : this.#opts.screencastPollMs;
+  }
+
+  #clearScreencastPoll(state: ScreencastState): void {
+    if (state.pollTimer) clearTimeout(state.pollTimer);
+    state.pollTimer = undefined;
+    state.pollAt = undefined;
+  }
+
+  #scheduleScreencastPoll(win: WindowState, state: ScreencastState, delayMs: number): void {
+    if (win.screencast !== state || win.closing || state.capturing) return;
+    const clamped = Math.max(0, delayMs);
+    const dueAt = Date.now() + clamped;
+    if (state.pollTimer && state.pollAt !== undefined && state.pollAt <= dueAt) return;
+    this.#clearScreencastPoll(state);
+    state.pollAt = dueAt;
+    state.pollTimer = setTimeout(() => {
+      state.pollTimer = undefined;
+      state.pollAt = undefined;
+      void this.#captureScreencastFrame(win, state);
+    }, clamped);
+    state.pollTimer.unref?.();
+  }
+
+  #nudgeScreencast(win: WindowState): void {
+    const state = win.screencast;
+    if (!state || win.closing) return;
+    if (state.visible !== false && !state.capturing) return;
+    state.unchanged = 0;
+    if (state.capturing) {
+      state.captureAgain = true;
+      return;
+    }
+    this.#scheduleScreencastPoll(win, state, Math.min(SCREENCAST_NUDGE_MS, this.#opts.screencastPollMs));
+  }
+
+  async #captureScreencastFrame(win: WindowState, state: ScreencastState): Promise<void> {
+    if (win.screencast !== state || win.closing || state.capturing) return;
+    this.#clearScreencastPoll(state);
+    state.capturing = true;
+    state.captureAgain = false;
+    let failed = false;
+    try {
+      const result = (await within(
+        this.#send(
+          win,
+          "Page.captureScreenshot",
+          { format: "jpeg", quality: 60, fromSurface: true, optimizeForSpeed: true },
+          undefined,
+          { background: true },
+        ),
+        SCREENCAST_CAPTURE_TIMEOUT_MS,
+      )) as { data?: string } | undefined;
+      const data = typeof result?.data === "string" && result.data.length > 0 ? result.data : undefined;
+      if (win.screencast === state && !win.closing && data) {
+        if (data !== state.lastCapturedData) {
+          state.lastCapturedData = data;
+          state.unchanged = 0;
+          state.frames++;
+          this.#noteViewport(win, state);
+          state.onFrame(Buffer.from(data, "base64"));
+        } else {
+          state.unchanged++;
+        }
+      }
+    } catch {
+      failed = true;
+    } finally {
+      state.capturing = false;
+      if (win.screencast === state && !win.closing && state.visible === false) {
+        const delay = failed
+          ? this.#opts.screencastPollMs
+          : state.captureAgain
+            ? Math.min(SCREENCAST_NUDGE_MS, this.#opts.screencastPollMs)
+            : this.#hiddenPollDelay(state);
+        this.#scheduleScreencastPoll(win, state, delay);
+      }
+    }
+  }
+
+  #noteViewport(win: WindowState, state: ScreencastState): void {
     void within(
-      this.#send(win, "Page.getLayoutMetrics").then((metrics) => {
+      this.#send(win, "Page.getLayoutMetrics", undefined, undefined, { background: true }).then((metrics) => {
         const m = metrics as {
           cssLayoutViewport?: { clientWidth?: number; clientHeight?: number };
           layoutViewport?: { clientWidth?: number; clientHeight?: number };
@@ -1686,7 +1828,11 @@ export class DirectCdpDriver implements BrowserDriver {
   }
 
   #stopScreencast(win: WindowState): void {
-    if (win.screencast?.timer) clearTimeout(win.screencast.timer);
+    const state = win.screencast;
+    if (!state) return;
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = undefined;
+    this.#clearScreencastPoll(state);
     win.screencast = undefined;
   }
 
@@ -2477,6 +2623,8 @@ export class DirectCdpDriver implements BrowserDriver {
             throw new BrowserActionError(failure, win.url);
           }
           throw error;
+        } finally {
+          this.#nudgeScreencast(win);
         }
       },
       this.#opts.guardMs,
@@ -3089,73 +3237,81 @@ export class DirectCdpDriver implements BrowserDriver {
   async back(key: string): Promise<boolean> {
     const win = this.#win(key);
     this.#acted(win);
-    const history = (await this.#guard("back", () => this.#send(win, "Page.getNavigationHistory"))) as {
-      currentIndex: number;
-      entries: { id?: number; url?: string }[];
-    };
-    const previous = history.entries[history.currentIndex - 1];
-    if (history.currentIndex <= 0 || previous?.url === "about:blank" || previous?.id === undefined) return false;
-    await this.#guard(
-      "back",
-      () => this.#settle(win, () => this.#send(win, "Page.navigateToHistoryEntry", { entryId: previous.id })),
-      NAV_MS + 5_000,
-    ).catch((error: unknown) => {
-      if (!/Timeout/i.test(first(error))) throw new Error(`Could not go back: ${first(error)}`);
-    });
-    const info = await this.pageInfo(key);
-    win.url = info.url;
-    win.title = info.title;
-    return true;
+    try {
+      const history = (await this.#guard("back", () => this.#send(win, "Page.getNavigationHistory"))) as {
+        currentIndex: number;
+        entries: { id?: number; url?: string }[];
+      };
+      const previous = history.entries[history.currentIndex - 1];
+      if (history.currentIndex <= 0 || previous?.url === "about:blank" || previous?.id === undefined) return false;
+      await this.#guard(
+        "back",
+        () => this.#settle(win, () => this.#send(win, "Page.navigateToHistoryEntry", { entryId: previous.id })),
+        NAV_MS + 5_000,
+      ).catch((error: unknown) => {
+        if (!/Timeout/i.test(first(error))) throw new Error(`Could not go back: ${first(error)}`);
+      });
+      const info = await this.pageInfo(key);
+      win.url = info.url;
+      win.title = info.title;
+      return true;
+    } finally {
+      this.#nudgeScreencast(win);
+    }
   }
 
   async goto(key: string, url: string): Promise<PageInfo> {
     const win = this.#win(key);
     this.#acted(win);
     try {
-      const go = () =>
-        this.#guard(
-          "navigate",
-          () =>
-            this.#settle(win, async () => {
-              const result = (await this.#send(win, "Page.navigate", { url })) as { errorText?: string } | undefined;
-              if (typeof result?.errorText === "string" && result.errorText !== "")
-                throw new NavigationFailure(result.errorText);
-              return result;
-            }),
-          NAV_MS + 5_000,
-        );
-      await go().catch(async (error: unknown) => {
-        if (error instanceof NavigationFailure) throw error;
-        if (!/interrupted by another navigation/i.test(first(error))) throw error;
-        await sleep(300);
-        await go();
-      });
-    } catch (error) {
-      if (error instanceof NavigationFailure) {
-        const errorText = error.errorText;
-        if (
-          /ERR_ABORTED/i.test(errorText) &&
-          win.lastInterceptedDownloadAt !== undefined &&
-          Date.now() - win.lastInterceptedDownloadAt < 15_000
-        ) {
-          const name = win.lastInterceptedDownloadName;
-          throw new Error(
-            `That address started a download${name ? ` (${JSON.stringify(name)})` : ""}; it was saved to the Library. Use browser_wait with download=true to get it.`,
+      try {
+        const go = () =>
+          this.#guard(
+            "navigate",
+            () =>
+              this.#settle(win, async () => {
+                const result = (await this.#send(win, "Page.navigate", { url })) as { errorText?: string } | undefined;
+                if (typeof result?.errorText === "string" && result.errorText !== "")
+                  throw new NavigationFailure(result.errorText);
+                return result;
+              }),
+            NAV_MS + 5_000,
           );
+        await go().catch(async (error: unknown) => {
+          if (error instanceof NavigationFailure) throw error;
+          if (!/interrupted by another navigation/i.test(first(error))) throw error;
+          await sleep(300);
+          await go();
+        });
+      } catch (error) {
+        if (error instanceof NavigationFailure) {
+          const errorText = error.errorText;
+          if (
+            /ERR_ABORTED/i.test(errorText) &&
+            win.lastInterceptedDownloadAt !== undefined &&
+            Date.now() - win.lastInterceptedDownloadAt < 15_000
+          ) {
+            const name = win.lastInterceptedDownloadName;
+            throw new Error(
+              `That address started a download${name ? ` (${JSON.stringify(name)})` : ""}; it was saved to the Library. Use browser_wait with download=true to get it.`,
+            );
+          }
+          if (/ERR_BLOCKED_BY_CLIENT/.test(errorText)) throw new Error("That navigation was blocked.");
+          if (!/Timeout/i.test(errorText)) throw new Error(`Could not load ${url.slice(0, 200)}: ${errorText}`);
+        } else {
+          const text = first(error);
+          if (/ERR_BLOCKED_BY_CLIENT/.test(text)) throw new Error("That navigation was blocked.");
+          if (!/Timeout/i.test(text)) throw new Error(`Could not load ${url.slice(0, 200)}: ${text}`);
+          // A slow page is still a page: report what is there.
         }
-        if (/ERR_BLOCKED_BY_CLIENT/.test(errorText)) throw new Error("That navigation was blocked.");
-        if (!/Timeout/i.test(errorText)) throw new Error(`Could not load ${url.slice(0, 200)}: ${errorText}`);
-      } else {
-        const text = first(error);
-        if (/ERR_BLOCKED_BY_CLIENT/.test(text)) throw new Error("That navigation was blocked.");
-        if (!/Timeout/i.test(text)) throw new Error(`Could not load ${url.slice(0, 200)}: ${text}`);
-        // A slow page is still a page: report what is there.
       }
+      const info = await this.pageInfo(key);
+      win.url = info.url;
+      win.title = info.title;
+      return info;
+    } finally {
+      this.#nudgeScreencast(win);
     }
-    const info = await this.pageInfo(key);
-    win.url = info.url;
-    win.title = info.title;
-    return info;
   }
 
   async pageInfo(key: string): Promise<PageInfo> {
@@ -3598,12 +3754,16 @@ export class DirectCdpDriver implements BrowserDriver {
     const dialog = win.dialog;
     if (!dialog) return;
     win.dialog = undefined;
-    await this.#guard("answer dialog", () =>
-      this.#send(win, "Page.handleJavaScriptDialog", {
-        accept,
-        ...(accept && dialog.kind === "prompt" && text !== undefined ? { promptText: text } : {}),
-      }).catch(this.#tolerated),
-    ).catch(this.#tolerated);
+    try {
+      await this.#guard("answer dialog", () =>
+        this.#send(win, "Page.handleJavaScriptDialog", {
+          accept,
+          ...(accept && dialog.kind === "prompt" && text !== undefined ? { promptText: text } : {}),
+        }).catch(this.#tolerated),
+      ).catch(this.#tolerated);
+    } finally {
+      this.#nudgeScreencast(win);
+    }
   }
 
   setNavigationGuard(key: string, allow: ((url: URL) => boolean) | null): void {
@@ -3682,36 +3842,52 @@ export class DirectCdpDriver implements BrowserDriver {
   async startScreencast(key: string, onFrame: (jpeg: Uint8Array) => void): Promise<() => Promise<void>> {
     const win = this.#win(key);
     if (win.screencast) this.#stopScreencast(win);
-    const state = {
+    const state: ScreencastState = {
       onFrame,
-      viewport: undefined as Viewport | undefined,
-      timer: undefined as NodeJS.Timeout | undefined,
+      viewport: undefined,
+      timer: undefined,
+      pollTimer: undefined,
+      pollAt: undefined,
       frames: 0,
+      visible: undefined,
+      capturing: false,
+      captureAgain: false,
+      unchanged: 0,
+      lastCapturedData: undefined,
     };
     win.screencast = state;
-    await this.#guard("start screencast", () =>
-      this.#send(win, "Page.startScreencast", {
-        format: "jpeg",
-        quality: 60,
-        maxWidth: 1280,
-        maxHeight: 900,
-        everyNthFrame: 1,
-      }),
-    );
-    state.timer = setTimeout(() => {
-      if (win.screencast !== state || state.frames > 0) return;
-      void this.#send(win, "Page.captureScreenshot", { format: "jpeg", quality: 60, fromSurface: true }).then(
-        (result) => {
-          const data = (result as { data?: string } | undefined)?.data;
-          if (win.screencast === state && data) state.onFrame(Buffer.from(data, "base64"));
-        },
-        () => undefined,
+    try {
+      await this.#guard("start screencast", () =>
+        this.#send(
+          win,
+          "Page.startScreencast",
+          {
+            format: "jpeg",
+            quality: 60,
+            maxWidth: 1280,
+            maxHeight: 900,
+            everyNthFrame: 1,
+          },
+          undefined,
+          { background: true },
+        ),
       );
-    }, 500);
+    } catch (error) {
+      if (win.screencast === state) this.#stopScreencast(win);
+      throw error;
+    }
+    if (win.screencast === state && state.frames === 0 && state.visible !== false && !state.capturing) {
+      state.timer = setTimeout(() => {
+        state.timer = undefined;
+        if (win.screencast !== state || state.frames > 0 || state.visible === false || state.capturing) return;
+        void this.#captureScreencastFrame(win, state);
+      }, SCREENCAST_INITIAL_MS);
+      state.timer.unref?.();
+    }
     return async () => {
       if (win.screencast === state) {
         this.#stopScreencast(win);
-        await this.#send(win, "Page.stopScreencast").catch(this.#tolerated);
+        await this.#send(win, "Page.stopScreencast", undefined, undefined, { background: true }).catch(this.#tolerated);
       }
     };
   }
@@ -3729,6 +3905,7 @@ export class DirectCdpDriver implements BrowserDriver {
       await this.#guard("input", () => Promise.race([sent, dialogUp]));
     } finally {
       if (wake) win.onDialog.delete(wake);
+      this.#nudgeScreencast(win);
     }
   }
 
@@ -3780,34 +3957,42 @@ export class DirectCdpDriver implements BrowserDriver {
 
   async setSelectValues(key: string, values: string[]): Promise<void> {
     const win = this.#win(key);
-    await this.#guard("select", async () => {
-      await this.#refreshDocs(win);
-      const doc = this.#mainDoc(win);
-      if (!doc) return;
-      await this.#worldEval(win, doc, `(${SET_SELECT})(${JSON.stringify(values.slice(0, 200))})`);
-    });
+    try {
+      await this.#guard("select", async () => {
+        await this.#refreshDocs(win);
+        const doc = this.#mainDoc(win);
+        if (!doc) return;
+        await this.#worldEval(win, doc, `(${SET_SELECT})(${JSON.stringify(values.slice(0, 200))})`);
+      });
+    } finally {
+      this.#nudgeScreencast(win);
+    }
   }
 
   async navigate(key: string, action: "back" | "forward" | "reload"): Promise<void> {
     const win = this.#win(key);
-    await this.#guard(
-      "navigate",
-      async () => {
-        if (action === "reload") {
-          await this.#settle(win, () => this.#send(win, "Page.reload"));
-          return;
-        }
-        const history = (await this.#send(win, "Page.getNavigationHistory")) as {
-          currentIndex: number;
-          entries: { id?: number }[];
-        };
-        const index = history.currentIndex + (action === "back" ? -1 : 1);
-        const entry = history.entries[index];
-        if (entry?.id === undefined) return;
-        await this.#settle(win, () => this.#send(win, "Page.navigateToHistoryEntry", { entryId: entry.id }));
-      },
-      NAV_MS + 5_000,
-    ).catch(this.#tolerated);
+    try {
+      await this.#guard(
+        "navigate",
+        async () => {
+          if (action === "reload") {
+            await this.#settle(win, () => this.#send(win, "Page.reload"));
+            return;
+          }
+          const history = (await this.#send(win, "Page.getNavigationHistory")) as {
+            currentIndex: number;
+            entries: { id?: number }[];
+          };
+          const index = history.currentIndex + (action === "back" ? -1 : 1);
+          const entry = history.entries[index];
+          if (entry?.id === undefined) return;
+          await this.#settle(win, () => this.#send(win, "Page.navigateToHistoryEntry", { entryId: entry.id }));
+        },
+        NAV_MS + 5_000,
+      ).catch(this.#tolerated);
+    } finally {
+      this.#nudgeScreencast(win);
+    }
   }
 
   async elementAt(key: string, x: number, y: number): Promise<{ role: string; name: string } | null> {

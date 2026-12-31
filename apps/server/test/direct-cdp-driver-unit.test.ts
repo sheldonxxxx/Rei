@@ -255,6 +255,11 @@ class FakeCdpSource implements TabSource {
     background?: boolean;
   }[] = [];
   domSnapshotProvider: ((tab: Tab, params: Record<string, unknown>, sessionId?: string) => unknown) | undefined;
+  screencastMode: "frame" | "hidden" | "visible" = "frame";
+  screenshotData = JPEG;
+  onCaptureScreenshot:
+    | ((tab: Tab, params: Record<string, unknown>) => Promise<{ data: string }> | { data: string })
+    | undefined;
   savePickerGate: Promise<void> | undefined;
   lent: OpenedTab | undefined;
   #nextTab = 0;
@@ -545,9 +550,16 @@ class FakeCdpSource implements TabSource {
       case "Network.getResponseBody":
         return { body: '{"ok":true}', base64Encoded: false };
       case "Page.captureScreenshot":
-        return { data: JPEG };
+        return this.onCaptureScreenshot ? this.onCaptureScreenshot(tab, params) : { data: this.screenshotData };
       case "Page.startScreencast":
-        this.emit(tab.tabId, "Page.screencastFrame", { data: JPEG, sessionId: 1, metadata: {} });
+        if (this.screencastMode === "hidden") {
+          this.emit(tab.tabId, "Page.screencastVisibilityChanged", { visible: false });
+        } else if (this.screencastMode === "visible") {
+          this.emit(tab.tabId, "Page.screencastVisibilityChanged", { visible: true });
+          this.emit(tab.tabId, "Page.screencastFrame", { data: JPEG, sessionId: 1, metadata: {} });
+        } else {
+          this.emit(tab.tabId, "Page.screencastFrame", { data: JPEG, sessionId: 1, metadata: {} });
+        }
         return {};
       case "Page.getLayoutMetrics":
         return { cssLayoutViewport: { clientWidth: 1280, clientHeight: 900 } };
@@ -1409,6 +1421,172 @@ describe("DirectCdpDriver over a fake TabSource", () => {
     expect(sent().filter((method) => method === "Log.disable").length).toBeGreaterThanOrEqual(2);
     await releaseNetwork();
     await releaseConsoleAgain();
+    await driver.close();
+  });
+
+  it("polls background screenshots on unfocused tabs, ignores transient Chrome frames, and nudges on actions", async () => {
+    const frameA = Buffer.from([0xff, 0xd8, 0x01, 0xff, 0xd9]).toString("base64");
+    const frameB = Buffer.from([0xff, 0xd8, 0x02, 0xff, 0xd9]).toString("base64");
+    const frameC = Buffer.from([0xff, 0xd8, 0x03, 0xff, 0xd9]).toString("base64");
+    const frameD = Buffer.from([0xff, 0xd8, 0x04, 0xff, 0xd9]).toString("base64");
+    const frameE = Buffer.from([0xff, 0xd8, 0x05, 0xff, 0xd9]).toString("base64");
+    const frameF = Buffer.from([0xff, 0xd8, 0x06, 0xff, 0xd9]).toString("base64");
+    const stale = Buffer.from([0xff, 0xd8, 0xee, 0xff, 0xd9]).toString("base64");
+
+    const source = new FakeCdpSource();
+    source.screencastMode = "hidden";
+    source.screenshotData = frameA;
+    const driver = new DirectCdpDriver({
+      source,
+      log: nullLogger,
+      pollMs: 600_000,
+      guardMs: 5_000,
+      screencastPollMs: 40,
+    });
+    const frames: string[] = [];
+    let simulateChromeTransition = false;
+
+    await driver.openWindow("w", "http://example.test/form");
+    const stop = await driver.startScreencast("w", (jpeg) => frames.push(Buffer.from(jpeg).toString("base64")));
+
+    // First frame arrives immediately via background Page.captureScreenshot.
+    await expect.poll(() => frames.length).toBe(1);
+    expect(frames[0]).toBe(frameA);
+    expect(source.sent.some((c) => c.method === "Page.startScreencast" && c.background === true)).toBe(true);
+    expect(source.sent.some((c) => c.method === "Page.captureScreenshot" && c.background === true)).toBe(true);
+    expect(source.sent.some((c) => c.method === "Page.getLayoutMetrics" && c.background === true)).toBe(true);
+
+    // Identical frames are deduplicated.
+    const shotsBeforeDup = source.sent.filter((c) => c.method === "Page.captureScreenshot").length;
+    await expect
+      .poll(() => source.sent.filter((c) => c.method === "Page.captureScreenshot").length)
+      .toBeGreaterThanOrEqual(shotsBeforeDup + 2);
+    expect(frames).toEqual([frameA]);
+
+    // Simulate real Chrome behavior during Page.captureScreenshot on a hidden tab:
+    // visible:true -> stale screencastFrame -> captureScreenshot resolves -> trailing visible:false.
+    source.onCaptureScreenshot = (tab) => {
+      if (simulateChromeTransition) {
+        simulateChromeTransition = false;
+        source.emit(tab.tabId, "Page.screencastVisibilityChanged", { visible: true });
+        source.emit(tab.tabId, "Page.screencastFrame", { data: stale, sessionId: 7, metadata: {} });
+        setTimeout(() => {
+          source.emit(tab.tabId, "Page.screencastVisibilityChanged", { visible: false });
+        }, 5);
+      }
+      return { data: source.screenshotData };
+    };
+    simulateChromeTransition = true;
+    source.screenshotData = frameB;
+    await expect.poll(() => frames.at(-1)).toBe(frameB);
+    expect(frames).not.toContain(stale);
+    expect(
+      source.sent.some(
+        (c) => c.method === "Page.screencastFrameAck" && c.params?.sessionId === 7 && c.background === true,
+      ),
+    ).toBe(true);
+
+    // Polling continues after trailing visible:false.
+    source.screenshotData = frameC;
+    await expect.poll(() => frames.at(-1)).toBe(frameC);
+
+    // Action and navigation nudges trigger fresh frames promptly.
+    source.screenshotData = frameD;
+    source.emit("TAB1", "Page.frameNavigated", { frame: { id: "TAB1", url: "http://example.test/next" } });
+    await expect.poll(() => frames.at(-1)).toBe(frameD);
+
+    source.screenshotData = frameE;
+    await driver.input("w", { type: "wheel", x: 10, y: 10, dx: 0, dy: 50 });
+    await expect.poll(() => frames.at(-1)).toBe(frameE);
+
+    source.screenshotData = frameF;
+    await driver.goto("w", "http://example.test/final");
+    await expect.poll(() => frames.at(-1)).toBe(frameF);
+
+    await stop();
+    expect(source.sent.some((c) => c.method === "Page.stopScreencast" && c.background === true)).toBe(true);
+
+    const shotsAfterStop = source.sent.filter((c) => c.method === "Page.captureScreenshot").length;
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    expect(source.sent.filter((c) => c.method === "Page.captureScreenshot").length).toBe(shotsAfterStop);
+
+    await driver.close();
+  });
+
+  it("switches cleanly between visible native screencast and hidden fallback polling, and stops on close", async () => {
+    const frameB = Buffer.from([0xff, 0xd8, 0x11, 0xff, 0xd9]).toString("base64");
+    const frameC = Buffer.from([0xff, 0xd8, 0x12, 0xff, 0xd9]).toString("base64");
+    const frameD = Buffer.from([0xff, 0xd8, 0x13, 0xff, 0xd9]).toString("base64");
+
+    const source = new FakeCdpSource();
+    source.screencastMode = "visible";
+    const driver = new DirectCdpDriver({
+      source,
+      log: nullLogger,
+      pollMs: 600_000,
+      guardMs: 5_000,
+      screencastPollMs: 40,
+    });
+    const frames: string[] = [];
+
+    await driver.openWindow("w", "http://example.test/form");
+    await driver.startScreencast("w", (jpeg) => frames.push(Buffer.from(jpeg).toString("base64")));
+    await expect.poll(() => frames.length).toBe(1);
+    expect(source.sent.some((c) => c.method === "Page.captureScreenshot")).toBe(false);
+    expect(
+      source.sent.some(
+        (c) => c.method === "Page.screencastFrameAck" && c.params?.sessionId === 1 && c.background === true,
+      ),
+    ).toBe(true);
+
+    // Switch to hidden: fallback polling begins and delivers updated frame.
+    source.screenshotData = frameB;
+    source.emit("TAB1", "Page.screencastVisibilityChanged", { visible: false });
+    await expect.poll(() => frames.at(-1)).toBe(frameB);
+
+    // Switch back to visible: polling stops and native screencast resumes.
+    source.emit("TAB1", "Page.screencastVisibilityChanged", { visible: true });
+    const shotsWhenVisible = source.sent.filter((c) => c.method === "Page.captureScreenshot").length;
+    source.screenshotData = frameC;
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    expect(source.sent.filter((c) => c.method === "Page.captureScreenshot").length).toBe(shotsWhenVisible);
+    source.emit("TAB1", "Page.screencastFrame", { data: frameC, sessionId: 2, metadata: {} });
+    await expect.poll(() => frames.at(-1)).toBe(frameC);
+
+    // Hidden again, then closeWindow cancels polling cleanly.
+    source.screenshotData = frameD;
+    source.emit("TAB1", "Page.screencastVisibilityChanged", { visible: false });
+    await expect.poll(() => frames.at(-1)).toBe(frameD);
+    await driver.closeWindow("w");
+    const shotsAfterClose = source.sent.filter((c) => c.method === "Page.captureScreenshot").length;
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    expect(source.sent.filter((c) => c.method === "Page.captureScreenshot").length).toBe(shotsAfterClose);
+
+    await driver.close();
+  });
+
+  it("clears screencast state when Page.startScreencast fails", async () => {
+    const source = new FakeCdpSource();
+    const driver = new DirectCdpDriver({
+      source,
+      log: nullLogger,
+      pollMs: 600_000,
+      guardMs: 5_000,
+      screencastPollMs: 40,
+    });
+    await driver.openWindow("w", "http://example.test/form");
+    const origSend = source.send.bind(source);
+    source.send = async (tabId, method, params, sessionId, options) => {
+      if (method === "Page.startScreencast") {
+        source.emit(tabId, "Page.screencastVisibilityChanged", { visible: false });
+        throw new Error("boom");
+      }
+      return origSend(tabId, method, params, sessionId, options);
+    };
+    await expect(driver.startScreencast("w", () => undefined)).rejects.toThrow(/boom/);
+    const shotsBefore = source.sent.filter((c) => c.method === "Page.captureScreenshot").length;
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    expect(source.sent.filter((c) => c.method === "Page.captureScreenshot").length).toBe(shotsBefore);
     await driver.close();
   });
 });
