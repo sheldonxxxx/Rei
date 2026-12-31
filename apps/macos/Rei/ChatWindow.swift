@@ -16,7 +16,6 @@ struct ChatWindow: View {
     let place = "\(folder) on \(device)"
     return agent.isEmpty ? place : "\(agent) · \(place)"
   }
-  @Environment(\.scenePhase) private var phase
   @Environment(\.openWindow) private var openWindow
 
   var body: some View {
@@ -87,15 +86,6 @@ struct ChatWindow: View {
     .task {
       Delivery.current?.workspace = model
       await model.loadPins()
-    }
-    .task(id: phase) {
-      repeat {
-        let visible = phase == .active
-        let presence: Value = ["visible": .bool(visible)]
-        _ = try? await model.api.call("devices/current/presence", method: "POST", body: presence)
-        if !visible { return }
-        do { try await Task.sleep(for: .seconds(25)) } catch { return }
-      } while !Task.isCancelled
     }
     .onReceive(NotificationCenter.default.publisher(for: .init("OpenReiChat"))) { note in
       if let id = note.object as? String, model.chats.contains(where: { $0.id == id }) { model.openChat(id) }

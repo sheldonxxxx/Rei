@@ -555,7 +555,7 @@ export class NotificationService {
     const isRing = rawPayload.ring === true;
     const maxAgeMs = isRing ? RING_DROP_AFTER_MS : DROP_AFTER_MS;
     const remainingMs = row.created_at + maxAgeMs - now;
-    if (remainingMs <= 0 || this.#seen.has(row.id)) return this.#finish(row, "dropped");
+    if (remainingMs <= 0 || this.#seen.has(row.id) || this.#isStale(row)) return this.#finish(row, "dropped");
     const ttlSeconds = Math.min(DROP_AFTER_MS / 1000, Math.max(1, Math.floor(remainingMs / 1000)));
     const preview = this.#preview();
     // Previews are applied when sending, so changing the setting covers notifications already queued.
@@ -619,6 +619,32 @@ export class NotificationService {
       }
     }
     if (open === 0) this.#finish(row, "delivered");
+  }
+
+  #isStale(row: OutboxRow): boolean {
+    if (row.request_id.startsWith("notify:approval:")) {
+      const key = row.request_id.slice("notify:approval:".length);
+      if (key.startsWith("location:")) {
+        const lr = this.#db.get<{ status: string }>(
+          "SELECT status FROM location_requests WHERE id = ?",
+          key.slice("location:".length),
+        );
+        return lr !== undefined && lr.status !== "pending";
+      }
+      const ap = this.#db.get<{ status: string }>("SELECT status FROM approvals WHERE id = ?", key);
+      if (ap !== undefined) return ap.status !== "pending";
+      const grp = this.#db.get<{ total: number; pending: number }>(
+        "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending FROM approvals WHERE group_id = ?",
+        key,
+      );
+      return (grp?.total ?? 0) > 0 && (grp?.pending ?? 0) === 0;
+    }
+    if (row.request_id.startsWith("notify:takeover:")) {
+      const key = row.request_id.slice("notify:takeover:".length);
+      const tk = this.#db.get<{ status: string }>("SELECT status FROM takeovers WHERE id = ?", key);
+      return tk !== undefined && tk.status !== "pending";
+    }
+    return false;
   }
 
   #setDelivery(outboxId: number, destination: string, state: string, attempts: number, next: number | null): void {

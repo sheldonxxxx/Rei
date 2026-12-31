@@ -476,6 +476,14 @@ export class ApprovalStore {
       !resumesTool(row) && (status === "denied" || status === "expired") ? null : now,
       row.id,
     );
+    if (row.group_id === null) {
+      this.app.dropPendingNotify("approval", row.id);
+    } else if (
+      this.#db.get("SELECT 1 FROM approvals WHERE group_id = ? AND status = 'pending' LIMIT 1", row.group_id) ===
+      undefined
+    ) {
+      this.app.dropPendingNotify("approval", row.group_id);
+    }
     return this.#publish(this.row(row.id)!);
   }
 
