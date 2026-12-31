@@ -382,4 +382,26 @@ describe("FloatingAssistant: minimized", () => {
     fireEvent.click(jump);
     expect(history.querySelector('[data-msg-id="a1"]')?.getAttribute("data-flash")).toBe("true");
   });
+
+  it("offers Steer on a queued user message in expanded history", async () => {
+    const onSteer = vi.fn().mockResolvedValue(undefined);
+    const { again } = setup({
+      onSteer,
+      messages: [message({ id: "u:2", role: "user", status: "pending", text: "change course" })],
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Expand conversation" }));
+    const history = screen.getByRole("region", { name: "Conversation" });
+    expect(within(history).getByText("Queued")).toBeTruthy();
+    await act(async () => {
+      fireEvent.click(within(history).getByRole("button", { name: "Steer" }));
+    });
+    expect(onSteer).toHaveBeenCalledWith("u:2");
+
+    again({
+      onSteer,
+      messages: [message({ id: "u:2", role: "user", status: "pending", steer: true, text: "change course" })],
+    });
+    expect(within(history).getByText("Steering")).toBeTruthy();
+    expect(within(history).queryByRole("button", { name: "Steer" })).toBeNull();
+  });
 });

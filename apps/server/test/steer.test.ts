@@ -236,6 +236,131 @@ describe("steering a running reply", () => {
     const res = await s.client.call("PUT", "/api/settings/behavior", { body: { chat: { whenBusy: "interrupt" } } });
     expect(res.status).toBe(400);
   });
+
+  it("promotes a queued message to steer during a running reply and is idempotent", async () => {
+    server = await startExecServer();
+    const s = server;
+    const id = await chat(s);
+    const sse = new ViewReader(await s.sse(`/api/sessions/${id}/stream`));
+    const slow = gatedSlow(s);
+    const first = await send(s, id, slow.prompt);
+    try {
+      await toolRunning(s, id);
+      const queued = await send(s, id, "switch to pnpm [len=900]", { whenBusy: "queue" });
+      const queuedItem = `u:${queued.body.runId}`;
+      const waiting = await sse.waitForView((v) => v.items.some((i) => i.id === queuedItem && i.status === "pending"));
+      expect(waiting.items.find((i) => i.id === queuedItem)?.steer).toBeUndefined();
+
+      const promoted = await s.client.post(`/api/sessions/${id}/steer`, { messageId: queuedItem });
+      expect(promoted.status).toBe(200);
+      expect(promoted.body).toEqual({ ok: true });
+
+      const steering = await sse.waitForView((v) =>
+        v.items.some((i) => i.id === queuedItem && i.status === "pending" && i.steer === true),
+      );
+      expect(steering.items.find((i) => i.id === queuedItem)?.steer).toBe(true);
+
+      // Calling again while already steering is idempotent.
+      const again = await s.client.post(`/api/sessions/${id}/steer`, { messageId: queuedItem });
+      expect(again.status).toBe(200);
+      expect(again.body).toEqual({ ok: true });
+
+      slow.release();
+      const d = await settled(s, id, 2);
+      expect(d.runs.map((r) => r.status)).toEqual(["completed", "completed"]);
+      expect(d.messages.map((m) => [m.role, m.runId])).toEqual([
+        ["user", first.body.runId],
+        ["user", queued.body.runId],
+        ["assistant", queued.body.runId],
+      ]);
+      expect(d.messages.find((m) => m.id === queuedItem)?.steer).toBe(true);
+      expect(d.messages.at(-1)?.text).toContain("Echo: switch to pnpm");
+      await sse.close();
+    } finally {
+      slow.release();
+    }
+  });
+
+  it("promotes the second of two queued messages while keeping the first queued", async () => {
+    server = await startExecServer();
+    const s = server;
+    const id = await chat(s);
+    const sse = new ViewReader(await s.sse(`/api/sessions/${id}/stream`));
+    const slow = gatedSlow(s);
+    const first = await send(s, id, slow.prompt);
+    try {
+      await toolRunning(s, id);
+      const q1 = await send(s, id, "first follow-up", { whenBusy: "queue" });
+      const q2 = await send(s, id, "urgent steer", { whenBusy: "queue" });
+      const q1Item = `u:${q1.body.runId}`;
+      const q2Item = `u:${q2.body.runId}`;
+      await sse.waitForView(
+        (v) =>
+          v.items.some((i) => i.id === q1Item && i.status === "pending") &&
+          v.items.some((i) => i.id === q2Item && i.status === "pending"),
+      );
+
+      const res = await s.client.post(`/api/sessions/${id}/steer`, { messageId: q2Item });
+      expect(res.status).toBe(200);
+      const updated = await sse.waitForView((v) => v.items.some((i) => i.id === q2Item && i.steer === true));
+      expect(updated.items.find((i) => i.id === q1Item)?.steer).toBeUndefined();
+
+      slow.release();
+      const d = await settled(s, id, 3);
+      expect(d.messages.map((m) => [m.role, m.runId])).toEqual([
+        ["user", first.body.runId],
+        ["user", q2.body.runId],
+        ["assistant", q2.body.runId],
+        ["user", q1.body.runId],
+        ["assistant", q1.body.runId],
+      ]);
+      expect(d.messages.find((m) => m.id === q2Item)?.steer).toBe(true);
+      expect(d.messages.find((m) => m.id === q1Item)?.steer).toBeUndefined();
+      await sse.close();
+    } finally {
+      slow.release();
+    }
+  });
+
+  it("refuses steering messages that are not queued, not steerable, or missing", async () => {
+    server = await startExecServer();
+    const s = server;
+    const id = await chat(s);
+    const done = await send(s, id, "hello");
+    await settled(s, id, 1);
+
+    const notQueued = await s.client.post(`/api/sessions/${id}/steer`, { messageId: `u:${done.body.runId}` });
+    expect(notQueued.status).toBe(409);
+    expect(notQueued.body.error.code).toBe("not_queued");
+
+    const assistantMsg = await s.client.post(`/api/sessions/${id}/steer`, { messageId: `a:${done.body.runId}` });
+    expect(assistantMsg.status).toBe(409);
+    expect(assistantMsg.body.error.code).toBe("not_steerable");
+
+    const missingMsg = await s.client.post(`/api/sessions/${id}/steer`, { messageId: "u:missing" });
+    expect(missingMsg.status).toBe(404);
+    expect(missingMsg.body.error.code).toBe("not_found");
+
+    const missingSession = await s.client.post("/api/sessions/ses_missing/steer", { messageId: "u:missing" });
+    expect(missingSession.status).toBe(404);
+    expect(missingSession.body.error.code).toBe("not_found");
+
+    const parent = homeChat(s);
+    const { adapter, store } = s.host.plane;
+    const slow = gatedSlow(s);
+    await adapter.startSession({ caller: store.sessions.getSessionRow(parent)!, callId: "start", brief: slow.prompt });
+    const [child] = await childrenOf(s, parent);
+    try {
+      await toolRunning(s, child!.id);
+      const childQueued = await send(s, child!.id, "follow-up on child", { whenBusy: "queue" });
+      const childItem = `u:${childQueued.body.runId}`;
+      const refused = await s.client.post(`/api/sessions/${child!.id}/steer`, { messageId: childItem });
+      expect(refused.status).toBe(409);
+      expect(refused.body.error.code).toBe("not_steerable");
+    } finally {
+      slow.release();
+    }
+  });
 });
 
 describe("who can steer", () => {

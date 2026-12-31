@@ -54,6 +54,7 @@ import dev.rei.android.data.offline.StagedFile
 import dev.rei.android.data.offline.deleteQuietly
 import dev.rei.android.data.AppBehaviorStore
 import dev.rei.android.data.sessionSkills
+import dev.rei.android.data.steerMessage
 import dev.rei.android.data.switchVersion
 import dev.rei.android.data.trace
 import dev.rei.android.data.updateAgentSettings
@@ -175,6 +176,7 @@ data class ChatUiState(
     val attachedLocation: LocationFix? = null,
     val busySendMode: BusySendMode = BusySendMode.Steer,
     val steeringRequests: Set<String> = emptySet(),
+    val steeringMessageIds: Set<String> = emptySet(),
     val referenceError: UiText? = null,
     val attachments: List<AttachmentRef> = emptyList(),
     val selectedSkills: List<SkillOption> = emptyList(),
@@ -420,6 +422,7 @@ class ChatViewModel(
                 agent = nextAgent,
                 fromCache = if (canApplyDetail) true else chat.fromCache,
                 steeringRequests = if (canApplyDetail && !prefetched.detail.busy) emptySet() else chat.steeringRequests,
+                steeringMessageIds = if (canApplyDetail && !prefetched.detail.busy) emptySet() else chat.steeringMessageIds,
                 runs = nextRuns,
                 traceLoaded = chat.traceLoaded || canApplyTrace,
                 traceOlder = nextTraceOlder,
@@ -602,6 +605,7 @@ class ChatViewModel(
                                 reconnecting = false,
                                 fromCache = false,
                                 steeringRequests = if (detail.busy) it.steeringRequests else emptySet(),
+                                steeringMessageIds = if (detail.busy) it.steeringMessageIds else emptySet(),
                             )
                         }
                         persistTranscript(id, detail.busy)
@@ -1216,6 +1220,34 @@ class ChatViewModel(
     fun fork(message: Message) = act { api, id -> openChat(api.forkSession(id, message.id).id) }
 
     fun switchVersion(message: Message, next: Boolean) = act { api, id -> api.switchVersion(id, message.id, next) }
+
+    fun steerMessage(message: Message) {
+        val api = session.currentApi ?: return
+        val id = current.sessionId ?: return
+        if (message.id in current.steeringMessageIds) return
+        mutableState.update { it.copy(steeringMessageIds = it.steeringMessageIds + message.id) }
+        viewModelScope.launch {
+            try {
+                api.steerMessage(id, message.id)
+                mutableState.update { state ->
+                    val requestId = message.requestId
+                    state.copy(
+                        steeringRequests = if (state.sessionId == id && requestId != null) {
+                            state.steeringRequests + requestId
+                        } else {
+                            state.steeringRequests
+                        },
+                    )
+                }
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                fail(failure)
+            } finally {
+                mutableState.update { it.copy(steeringMessageIds = it.steeringMessageIds - message.id) }
+            }
+        }
+    }
 
     private fun openChat(id: String) {
         if (linkedSessionId == null) catalog.openChat(id) else requestedLinkedChat.value = id

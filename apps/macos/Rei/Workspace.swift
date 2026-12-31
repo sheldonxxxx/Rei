@@ -418,6 +418,25 @@ final class Workspace: Identifiable {
   }
 
   @discardableResult
+  func steer(_ sessionID: String, messageId: String) async -> Bool {
+    guard connected else { return false }
+    let encodedID =
+      sessionID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/")))
+      ?? sessionID
+    do {
+      _ = try await api.call(
+        "sessions/\(encodedID)/steer",
+        method: "POST",
+        body: ["messageId": .string(messageId)]
+      )
+      return true
+    } catch {
+      report(error)
+      return false
+    }
+  }
+
+  @discardableResult
   func action(_ path: String, _ fields: [String: String] = [:]) async -> Bool {
     guard !working, connected else { return false }
     working = true

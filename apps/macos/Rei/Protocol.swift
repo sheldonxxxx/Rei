@@ -250,6 +250,16 @@ struct Message: Decodable, Identifiable {
     return false
   }
 
+  /// Whether this queued user message can be promoted to steer the running reply.
+  func canSteer(sessionOrigin: String?) -> Bool {
+    role == "user"
+      && status == "pending"
+      && steer != true
+      && (from == nil || from == .null)
+      && sessionOrigin != "spawned"
+      && sessionOrigin != "trigger"
+  }
+
   private var referenceText: String {
     if let parts, !parts.isEmpty {
       return parts.compactMap { part in

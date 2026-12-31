@@ -217,6 +217,18 @@ class ReiApiTest {
     }
 
     @Test
+    fun steerMessagePostsMessageIdToEncodedSession() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(json("""{"ok":true}"""))
+            ReiApi(server.url("/").toString(), "token").steerMessage("s / ?", "u:r1")
+            val request = server.takeRequest()
+            assertEquals("POST", request.method)
+            assertEquals("/api/sessions/s%20%2F%20%3F/steer", request.path)
+            assertEquals("u:r1", Json.parseToJsonElement(request.body.readUtf8()).jsonObject.string("messageId"))
+        }
+    }
+
+    @Test
     fun boundedFileFetchAllowsTheLimitAndRejectsOversizedBodies() = runBlocking {
         MockWebServer().use { server ->
             server.enqueue(

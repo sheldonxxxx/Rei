@@ -190,6 +190,14 @@ function LiveSpaceFloatingChat({
     }
   };
 
+  const canSteer = session.origin !== "spawned" && session.origin !== "trigger";
+  const steerMessage = useCallback(
+    async (messageId: string) => {
+      await api.steerMessage(pairedSessionId, { messageId });
+    },
+    [api, pairedSessionId],
+  );
+
   const decide = useCallback(
     (approvalId: string, req: DecideApprovalRequest) => api.decideApproval(approvalId, req).then((r) => r.approval),
     [api],
@@ -229,6 +237,7 @@ function LiveSpaceFloatingChat({
       running={isRunning(state)}
       stopping={stopping}
       onSend={send}
+      onSteer={canSteer ? steerMessage : undefined}
       onStop={() => void stop()}
       onDecide={decide}
       onDecideGroup={decideGroup}

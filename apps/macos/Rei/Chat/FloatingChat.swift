@@ -30,6 +30,7 @@ struct FloatingChat: View {
   @State private var hoveredTurn: String?
   @State private var sending = false
   @State private var stopping = false
+  @State private var steeringIDs: Set<String> = []
   @State private var failed: (text: String, requestID: String, replyTo: MessageReference?, error: String)?
   @FocusState private var typing: Bool
 
@@ -356,6 +357,8 @@ struct FloatingChat: View {
       } else if let request = message.takeover {
         takeoverCard(request)
       } else if message.role == "user" {
+        let steerable = sessionID != nil && message.canSteer(sessionOrigin: feed.conversation?.session.origin)
+        let isSteering = steeringIDs.contains(message.id)
         VStack(alignment: .trailing, spacing: 2) {
           ChatTrailing {
             VStack(alignment: .leading, spacing: 6) {
@@ -373,7 +376,20 @@ struct FloatingChat: View {
               if message.canReference {
                 Button("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(message) }
               }
+              if steerable {
+                Button("Steer", systemImage: "bolt") { steer(message) }
+              }
             }
+          }
+          if message.status == "pending" {
+            HStack(spacing: 8) {
+              Text(message.steer == true ? "Steering" : "Queued").foregroundStyle(Ink.support)
+              if steerable {
+                Button(isSteering ? "Steering…" : "Steer") { steer(message) }
+                  .buttonStyle(.link)
+                  .disabled(isSteering)
+              }
+            }.font(.caption)
           }
           if message.canReference {
             IconButton("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(message) }
@@ -524,6 +540,15 @@ struct FloatingChat: View {
       try await model.api.call("sessions/\(session.segment)/messages", method: "POST", body: body)
     } catch {
       failed = (text, requestID, ref, "Not sent. \(error.localizedDescription)")
+    }
+  }
+
+  private func steer(_ message: Message) {
+    guard let sessionID, !steeringIDs.contains(message.id) else { return }
+    steeringIDs.insert(message.id)
+    Task {
+      await model.steer(sessionID, messageId: message.id)
+      steeringIDs.remove(message.id)
     }
   }
 

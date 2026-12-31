@@ -48,6 +48,7 @@ struct Checks {
     print("PASS address validation, snapshot, updates, order, removal, cursor and resync")
     try approvalPlacementChecks()
     try replyReferenceChecks()
+    try steerQueuedChecks()
     // Tests/check.sh runs from apps/macos, two folders below the repository root.
     let fixture = "../../packages/protocol/fixtures/rendering.json"
     let fixtures = try JSONDecoder().decode(Value.self, from: Data(contentsOf: URL(fileURLWithPath: fixture)))
@@ -303,6 +304,40 @@ struct Checks {
       from: Data(#"{"id":"u4","sessionId":"s","role":"user","runId":"r4","status":"aborted","text":"Stopped","createdAt":5}"#.utf8))
     precondition(!aborted.canReference)
     print("PASS message reply references")
+  }
+
+  static func steerQueuedChecks() throws {
+    let decoder = JSONDecoder()
+    func decode(_ json: String) throws -> Message {
+      try decoder.decode(Message.self, from: Data(json.utf8))
+    }
+    let queued = try decode(
+      #"{"id":"u:1","sessionId":"s","role":"user","runId":"r1","status":"pending","text":"wait","createdAt":1}"#)
+    for origin in ["user", "home", "fork", "import", nil] {
+      precondition(queued.canSteer(sessionOrigin: origin), "expected steerable for \(String(describing: origin))")
+    }
+    for origin in ["spawned", "trigger"] {
+      precondition(!queued.canSteer(sessionOrigin: origin), "expected non-steerable for \(origin)")
+    }
+    let explicitFalse = try decode(
+      #"{"id":"u:2","sessionId":"s","role":"user","runId":"r2","status":"pending","steer":false,"text":"wait","createdAt":1}"#)
+    precondition(explicitFalse.canSteer(sessionOrigin: "user"))
+    let alreadySteer = try decode(
+      #"{"id":"u:3","sessionId":"s","role":"user","runId":"r3","status":"pending","steer":true,"text":"go","createdAt":1}"#)
+    precondition(!alreadySteer.canSteer(sessionOrigin: "user"))
+    let completed = try decode(
+      #"{"id":"u:4","sessionId":"s","role":"user","runId":"r4","status":"complete","text":"done","createdAt":1}"#)
+    precondition(!completed.canSteer(sessionOrigin: "user"))
+    let aborted = try decode(
+      #"{"id":"u:5","sessionId":"s","role":"user","runId":"r5","status":"aborted","text":"stop","createdAt":1}"#)
+    precondition(!aborted.canSteer(sessionOrigin: "user"))
+    let brief = try decode(
+      #"{"id":"u:6","sessionId":"s","role":"user","runId":"r6","status":"pending","text":"brief","createdAt":1,"from":{"sessionId":"p","title":"Parent"}}"#)
+    precondition(!brief.canSteer(sessionOrigin: "user"))
+    let assistant = try decode(
+      #"{"id":"a:1","sessionId":"s","role":"assistant","runId":"r1","status":"pending","text":"hi","createdAt":1}"#)
+    precondition(!assistant.canSteer(sessionOrigin: "user"))
+    print("PASS queued message steering eligibility")
   }
 
   /// Rei Link's frames against packages/protocol/fixtures/device-link.json, which the server checks against its schemas.

@@ -239,6 +239,26 @@ describe("ChatView: Edit and message versions", () => {
     expect(onNavigate).not.toHaveBeenCalled();
   });
 
+  it("steers a queued user message in a user chat", async () => {
+    const steerMessage = vi.fn().mockResolvedValue({ ok: true });
+    const { es } = setup({ steerMessage });
+    open(es, session({ origin: "user" }), [
+      userMsg({ id: "u:2", text: "queued note", status: "pending", editable: false }),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Steer" }));
+    await waitFor(() => expect(steerMessage).toHaveBeenCalledWith("s1", { messageId: "u:2" }));
+  });
+
+  it("hides Steer on a queued message in a spawned chat", () => {
+    const steerMessage = vi.fn().mockResolvedValue({ ok: true });
+    const { es } = setup({ steerMessage });
+    open(es, session({ origin: "spawned" }), [
+      userMsg({ id: "u:3", text: "queued note", status: "pending", editable: false }),
+    ]);
+    expect(screen.getByText("Queued")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Steer" })).toBeNull();
+  });
+
   it("Edit sends the changed text in the same chat", async () => {
     const editMessage = vi.fn().mockResolvedValue({ session: session(), messageId: "n1", runId: "r9" });
     const onNavigate = vi.fn();
