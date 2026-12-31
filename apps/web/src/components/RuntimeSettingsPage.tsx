@@ -1,9 +1,7 @@
 import {
   type BehaviorSettingsResponse,
-  type CompactionPolicySettings,
   type ContextSettings,
   DEFAULT_MODEL_DEADLINES,
-  type HomeContextSettings,
   type ModelDeadlines,
 } from "@rei/protocol";
 import { useCallback, useEffect, useId, useState } from "react";
@@ -17,6 +15,7 @@ import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { SEND_OVERRIDE_SHORTCUT } from "../lib/composer.ts";
 import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
+import { ConfirmDialog } from "./dialogParts.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SaveStatus } from "./SaveStatus.tsx";
 
@@ -313,6 +312,38 @@ function sectionsFor({ context, behavior }: Loaded): Section[] {
   ];
 }
 
+/** The form for what the server has: the flat text draft and the switches. */
+function formOf({ context, behavior, deadlines }: Loaded): { draft: Record<string, string>; flags: Flags } {
+  const s = behavior.settings;
+  const flags: Flags = {
+    compactionEnabled: context.compaction.enabled,
+    injectProfile: s.memory.injectProfile,
+    injectRecent: s.memory.injectRecent,
+    nativeSearch: s.search.useOpenAiNativeSearch,
+    steer: (s.chat?.whenBusy ?? "steer") === "steer",
+  };
+  const draft: Record<string, string> = {
+    "compaction.reserveTokens": String(context.compaction.reserveTokens),
+    "compaction.keepRecentTokens": String(context.compaction.keepRecentTokens),
+    "compaction.backgroundTokens": String(context.compaction.backgroundTokens),
+    "home.idleGapMinutes": String(context.home.idleGapMinutes),
+    "home.maxTokens": String(context.home.maxTokens),
+    "runLimits.maxModelCalls": String(s.runLimits.maxModelCalls),
+    "runLimits.maxRunMinutes": String(s.runLimits.maxRunMinutes),
+    "retry.maxRetries": String(s.retry.maxRetries),
+    "retry.baseDelaySeconds": String(s.retry.baseDelaySeconds),
+    "memory.historyHits": String(s.memory.historyHits),
+    "generation.maxOutputTokens": s.generation.maxOutputTokens === null ? "" : String(s.generation.maxOutputTokens),
+    "discovery.maxConnectorTools": String(s.discovery.maxConnectorTools),
+    "discovery.maxSkills": String(s.discovery.maxSkills),
+    "devices.downloadLimitMiB": String(s.devices.downloadLimitMiB),
+  };
+  for (const [field] of TIMEOUT_FIELDS) {
+    draft[`timeout.${field}`] = String(Math.round(deadlines[field] / 1000));
+  }
+  return { draft, flags };
+}
+
 /** Settings > Runtime keeps one draft across its tabs. */
 export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
   const id = useId();
@@ -322,43 +353,18 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
   const [flags, setFlags] = useState<Flags>(DEFAULT_FLAGS);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { dirty, markSaved } = useDirtyBaseline({ draft, flags });
   useReportUnsaved(dirty);
 
   const load = useCallback(
-    ({ context, behavior, deadlines }: Loaded) => {
-      const s = behavior.settings;
-      const nextFlags: Flags = {
-        compactionEnabled: context.compaction.enabled,
-        injectProfile: s.memory.injectProfile,
-        injectRecent: s.memory.injectRecent,
-        nativeSearch: s.search.useOpenAiNativeSearch,
-        steer: (s.chat?.whenBusy ?? "steer") === "steer",
-      };
-      const nextDraft: Record<string, string> = {
-        "compaction.reserveTokens": String(context.compaction.reserveTokens),
-        "compaction.keepRecentTokens": String(context.compaction.keepRecentTokens),
-        "compaction.backgroundTokens": String(context.compaction.backgroundTokens),
-        "home.idleGapMinutes": String(context.home.idleGapMinutes),
-        "home.maxTokens": String(context.home.maxTokens),
-        "runLimits.maxModelCalls": String(s.runLimits.maxModelCalls),
-        "runLimits.maxRunMinutes": String(s.runLimits.maxRunMinutes),
-        "retry.maxRetries": String(s.retry.maxRetries),
-        "retry.baseDelaySeconds": String(s.retry.baseDelaySeconds),
-        "memory.historyHits": String(s.memory.historyHits),
-        "generation.maxOutputTokens": s.generation.maxOutputTokens === null ? "" : String(s.generation.maxOutputTokens),
-        "discovery.maxConnectorTools": String(s.discovery.maxConnectorTools),
-        "discovery.maxSkills": String(s.discovery.maxSkills),
-        "devices.downloadLimitMiB": String(s.devices.downloadLimitMiB),
-      };
-      for (const [field] of TIMEOUT_FIELDS) {
-        nextDraft[`timeout.${field}`] = String(Math.round(deadlines[field] / 1000));
-      }
-      setLoaded({ context, behavior, deadlines });
-      setFlags(nextFlags);
-      setDraft(nextDraft);
-      markSaved({ draft: nextDraft, flags: nextFlags });
+    (next: Loaded) => {
+      const values = formOf(next);
+      setLoaded(next);
+      setFlags(values.flags);
+      setDraft(values.draft);
+      markSaved(values);
     },
     [markSaved],
   );
@@ -384,6 +390,7 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
     try {
       load(await call());
       setSaved(true);
+      setResetting(false);
     } catch (e) {
       setError(describeError(e));
     } finally {
@@ -411,44 +418,50 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
         }
         values[f.key] = n;
       }
-    // Pick one group's values out of the flat draft, e.g. "home.maxTokens" -> { maxTokens }.
-    const group = (name: string) =>
-      Object.fromEntries(
-        Object.entries(values)
-          .filter(([k]) => k.startsWith(`${name}.`))
+    // Send only what this page changed, so a value another device changed meanwhile is not written back.
+    const before = formOf(loaded);
+    const wanted = (key: string) => (draft[key] ?? "").trim() !== before.draft[key];
+    // Pick one group's changed values out of the flat draft, e.g. "home.maxTokens" -> { maxTokens }.
+    const group = (name: string, switches: Record<string, [flag: Flag, value: unknown]> = {}) => {
+      const changes = Object.fromEntries([
+        ...Object.entries(values)
+          .filter(([k]) => k.startsWith(`${name}.`) && wanted(k))
           .map(([k, v]) => [k.slice(name.length + 1), v]),
-      );
-    const compaction = {
-      enabled: flags.compactionEnabled,
-      ...group("compaction"),
-    } as Partial<CompactionPolicySettings>;
-    const home = group("home") as Partial<HomeContextSettings>;
+        ...Object.entries(switches)
+          .filter(([, [flag]]) => flags[flag] !== before.flags[flag])
+          .map(([k, [, value]]) => [k, value]),
+      ]);
+      return Object.keys(changes).length ? { [name]: changes } : {};
+    };
+    const context = {
+      ...group("compaction", { enabled: ["compactionEnabled", flags.compactionEnabled] }),
+      ...group("home"),
+    };
     const behavior = {
-      runLimits: group("runLimits"),
-      retry: group("retry"),
-      memory: { ...group("memory"), injectProfile: flags.injectProfile, injectRecent: flags.injectRecent },
-      generation: group("generation"),
-      discovery: group("discovery"),
-      devices: group("devices"),
-      search: { useOpenAiNativeSearch: flags.nativeSearch },
-      chat: { whenBusy: flags.steer ? "steer" : "queue" },
+      ...group("runLimits"),
+      ...group("retry"),
+      ...group("memory", {
+        injectProfile: ["injectProfile", flags.injectProfile],
+        injectRecent: ["injectRecent", flags.injectRecent],
+      }),
+      ...group("generation"),
+      ...group("discovery"),
+      ...group("devices"),
+      ...group("search", { useOpenAiNativeSearch: ["nativeSearch", flags.nativeSearch] }),
+      ...group("chat", { whenBusy: ["steer", flags.steer ? "steer" : "queue"] }),
     };
     const timeouts: Partial<Record<TimeoutField, number>> = {};
-    for (const [field] of TIMEOUT_FIELDS) {
-      const seconds = values[`timeout.${field}`]!;
-      if (seconds !== Math.round(loaded.deadlines[field] / 1000)) timeouts[field] = seconds * 1000;
-    }
+    for (const [field] of TIMEOUT_FIELDS)
+      if (wanted(`timeout.${field}`)) timeouts[field] = values[`timeout.${field}`]! * 1000;
+    const some = (changes: object) => Object.keys(changes).length > 0;
     await run(async () => {
-      const [context, nextBehavior, models] = await Promise.all([
-        api.updateContextSettings({ compaction, home }),
-        api.updateBehaviorSettings(behavior as never),
-        Object.keys(timeouts).length ? api.updateModelSettings({ deadlines: timeouts }) : undefined,
+      // A part with nothing to change is read instead, so the page ends up showing what the server has.
+      const [nextContext, nextBehavior, models] = await Promise.all([
+        some(context) ? api.updateContextSettings(context) : api.getContextSettings(),
+        some(behavior) ? api.updateBehaviorSettings(behavior as never) : api.getBehaviorSettings(),
+        some(timeouts) ? api.updateModelSettings({ deadlines: timeouts }) : api.getModelSettings(),
       ]);
-      return {
-        context,
-        behavior: nextBehavior,
-        deadlines: models?.deadlines ?? loaded.deadlines,
-      };
+      return { context: nextContext, behavior: nextBehavior, deadlines: models.deadlines };
     });
   };
 
@@ -530,12 +543,40 @@ export function RuntimeSettingsPage({ api }: { api: RuntimeApi }) {
             <Button type="submit" disabled={busy}>
               {busy ? "Saving…" : "Save settings"}
             </Button>
-            <Button type="button" variant="ghost" disabled={busy} onClick={() => void reset()}>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                setError(null);
+                setResetting(true);
+              }}
+            >
               Reset all to defaults
             </Button>
             <SaveStatus dirty={dirty} saved={saved} message="Saved. Applies from the next model call." />
           </div>
         </form>
+      )}
+      {resetting && (
+        <ConfirmDialog
+          title="Reset all runtime settings?"
+          description={
+            <p>
+              Every setting on the Context, Runs and Tools tabs goes back to its default, on all your devices. This
+              can't be undone.
+            </p>
+          }
+          error={error}
+          busy={busy}
+          confirmLabel="Reset all"
+          busyLabel="Resetting…"
+          onCancel={() => {
+            setResetting(false);
+            setError(null);
+          }}
+          onConfirm={() => void reset()}
+        />
       )}
       {!loaded && error && (
         <p className="m-0 text-sm text-destructive" role="alert">

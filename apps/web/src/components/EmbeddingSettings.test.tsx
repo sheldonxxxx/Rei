@@ -80,3 +80,17 @@ it("keeps a failed test visible, blocks Save, then detects dimensions for an Ope
     expect.objectContaining({ profile: null, advanced: expect.objectContaining({ contextTokens: 512 }) }),
   );
 });
+
+it("offers no form while the saved settings can't be read, and loads them on a retry", async () => {
+  const save = vi.fn();
+  const get = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(503, "unavailable", "The server is starting."))
+    .mockResolvedValue({ provider: "openai", baseUrl: "https://embed.example", apiModel: "m", profile: null });
+  render(<EmbeddingSettings api={{ getEmbeddingSetup: get, saveEmbeddingSetup: save } as never} onSaved={() => {}} />);
+  expect(await screen.findByText(/server is starting/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  await waitFor(() => expect((screen.getByLabelText("Embedding provider") as HTMLSelectElement).value).toBe("openai"));
+  expect(save).not.toHaveBeenCalled();
+});

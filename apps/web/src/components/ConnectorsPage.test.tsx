@@ -713,3 +713,16 @@ describe("nameFromUrl", () => {
     expect(nameFromUrl("https://localhost:3000/mcp")).toBe("Localhost");
   });
 });
+
+it("offers a sign-in as soon as the tools say that it ended", async () => {
+  const api = makeApi({
+    getConnectors: vi
+      .fn()
+      .mockResolvedValueOnce({ connectors: [conn()] })
+      .mockResolvedValue({ connectors: [conn({ status: "needs_auth" })] }),
+    getConnectorTools: vi.fn().mockRejectedValue(new ApiError(409, "needs_auth", "Sign in again.")),
+  });
+  renderPage(api, "con_1");
+  expect(await screen.findByText("Sign in to see this connector's tools.")).toBeTruthy();
+  expect(await screen.findByRole("button", { name: "Sign in again" })).toBeTruthy();
+});

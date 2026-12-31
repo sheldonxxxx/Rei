@@ -36870,7 +36870,7 @@
           "skills"
         ],
         "summary": "Edit a skill's files, restore an old version, or set which agents see it.",
-        "description": "Errors: \"not_found\", \"bad_request\".",
+        "description": "Errors: \"not_found\", \"bad_request\", \"skill_changed\" (409).",
         "parameters": [
           {
             "name": "id",
@@ -36985,6 +36985,10 @@
                     "items": {
                       "$ref": "#/components/schemas/SkillFile"
                     }
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "description": "The version the files were edited from; refused when the skill has a newer one."
                   },
                   "restore": {
                     "type": "integer",

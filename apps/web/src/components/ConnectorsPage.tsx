@@ -713,6 +713,16 @@ export function ConnectorDetail({
   const holdsId = useId();
   const signIn = useSignIn({ api, connectorId: id, navigate, onError: setError });
 
+  /** Loading the tools can change the connector's status (a sign-in that ended, an error that passed): show the new one. */
+  const refreshStatus = useCallback(() => {
+    api.getConnectors().then(
+      (list) => {
+        const fresh = list.connectors.find((x) => x.id === id);
+        if (fresh) setConnector((cur) => (cur && cur.status !== fresh.status ? fresh : cur));
+      },
+      () => {},
+    );
+  }, [api, id]);
   const loadTools = useCallback(
     (refresh: boolean) => {
       setRefreshing(refresh);
@@ -721,14 +731,7 @@ export function ConnectorDetail({
           setTools(r.tools);
           setToolsError(null);
           setRefreshing(false);
-          // A successful fetch moves a connector out of "error"; pick up the new status.
-          api.getConnectors().then(
-            (list) => {
-              const fresh = list.connectors.find((x) => x.id === id);
-              if (fresh) setConnector((cur) => (cur && cur.status !== fresh.status ? fresh : cur));
-            },
-            () => {},
-          );
+          refreshStatus();
         },
         (e) => {
           setTools(null);
@@ -738,10 +741,11 @@ export function ConnectorDetail({
               : describeError(e),
           );
           setRefreshing(false);
+          refreshStatus();
         },
       );
     },
-    [api, id],
+    [api, id, refreshStatus],
   );
 
   useEffect(() => {

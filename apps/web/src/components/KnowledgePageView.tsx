@@ -191,19 +191,38 @@ export function KnowledgePageView({
     );
   }, [shownBody, hash, moves, pageId, scrollerRef]);
 
+  // Ticks are saved one after another. One made on a revision that an earlier tick of ours replaced goes on top of the
+  // result; a change by anyone else is still refused by the server, because the task's position may have moved.
+  const ticks = useRef<{ queue: Promise<void>; page: string; ours: Set<number>; newest: number }>({
+    queue: Promise.resolve(),
+    page: "",
+    ours: new Set(),
+    newest: 0,
+  });
+
   const refs: MarkdownRefs = useMemo(
     () => ({
       pageTitle: (id) => tree.byId.get(id)?.title ?? (tree.nodes.length > 0 ? null : undefined),
       file: (fileId, versionId) => detail?.files.find((f) => f.fileId === fileId && f.versionId === versionId),
       onTask: (index, done) => {
         if (!detail) return;
-        // Shown at once; the server's answer (or a reload after a failure) settles it.
-        api
-          .patchKnowledgePage(detail.page.id, { task: { index, done }, baseRevision: detail.page.revision })
-          .then(setDetail, (e) => {
+        const { id, revision } = detail.page;
+        const chain = ticks.current;
+        chain.queue = chain.queue.then(async () => {
+          if (chain.page !== id || !chain.ours.has(revision))
+            Object.assign(chain, { page: id, ours: new Set([revision]), newest: revision });
+          const baseRevision = chain.newest;
+          try {
+            const saved = await api.patchKnowledgePage(id, { task: { index, done }, baseRevision });
+            chain.ours.add(saved.page.revision);
+            chain.newest = saved.page.revision;
+            if (loadedPageId.current === id) setDetail(saved);
+          } catch (e) {
+            chain.ours = new Set();
             setError(describeError(e));
             void load();
-          });
+          }
+        });
       },
     }),
     [tree, detail, api, load],

@@ -1,5 +1,15 @@
 import type { ReactNode } from "react";
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 // Settings forms report whether they hold edits the server does not have yet. The Settings window reads the
 // combined answer to ask before it closes or switches section, and to warn before the page unloads.
@@ -57,10 +67,43 @@ export function useReportUnsaved(dirty: boolean): void {
 
 /**
  * Whether `value` differs from the last saved snapshot. Call `markSaved` with the same shape whenever the server
- * has the values (after loading them and after a save). Nothing is dirty until the first snapshot is taken.
+ * has the values (after loading them and after a save). Nothing is dirty until the first snapshot is taken; a form that
+ * starts empty instead of loading gives its first values as `initial`.
  */
-export function useDirtyBaseline(value: unknown): { dirty: boolean; markSaved: (saved: unknown) => void } {
-  const [baseline, setBaseline] = useState<string | null>(null);
+export function useDirtyBaseline(
+  value: unknown,
+  initial?: unknown,
+): { dirty: boolean; markSaved: (saved: unknown) => void } {
+  const [baseline, setBaseline] = useState<string | null>(() =>
+    initial === undefined ? null : JSON.stringify(initial),
+  );
   const markSaved = useCallback((saved: unknown) => setBaseline(JSON.stringify(saved)), []);
   return { dirty: baseline !== null && baseline !== JSON.stringify(value), markSaved };
+}
+
+type Ask = (leave: () => void) => void;
+/** The open windows that hold unsaved edits, the topmost last. */
+const asking: Ask[] = [];
+
+/** While `active`, whatever leaves through `leaveSafely` goes to `ask` first, which runs it once the user agrees. */
+export function useAskBeforeLeaving(active: boolean, ask: Ask): void {
+  const latest = useRef(ask);
+  useLayoutEffect(() => {
+    latest.current = ask;
+  });
+  useEffect(() => {
+    if (!active) return;
+    const mine: Ask = (leave) => latest.current(leave);
+    asking.push(mine);
+    return () => {
+      asking.splice(asking.indexOf(mine), 1);
+    };
+  }, [active]);
+}
+
+/** Runs `leave` (going back to a list, another tab, a notification's chat), asking first while a form has unsaved edits. */
+export function leaveSafely(leave: () => void): void {
+  const ask = asking.at(-1);
+  if (ask) ask(leave);
+  else leave();
 }

@@ -91,7 +91,7 @@ export const isCapabilityView = (s: SettingsSection | null): s is CapabilityView
 export interface SettingsRoute {
   /** Null for "/settings" alone: General on a wide screen, the list of sections on a phone. */
   section: SettingsSection | null;
-  /** The open trigger, skill, connector, provider or General tab; null on a section's list. */
+  /** The open trigger, skill or connector, or the provider, General or Usage tab; null on a section's list. */
   id: string | null;
 }
 
@@ -120,7 +120,13 @@ export function parseSettingsRoute(route: string): SettingsRoute | null {
           : null,
     };
   if (section === "general") return { section, id: isGeneralTab(raw) ? raw : null };
-  if (section !== "triggers" && section !== "plugins" && section !== "skills" && section !== "connectors")
+  if (
+    section !== "triggers" &&
+    section !== "plugins" &&
+    section !== "skills" &&
+    section !== "connectors" &&
+    section !== "usage"
+  )
     return { section, id: null };
   try {
     return { section, id: raw ? decodeURIComponent(raw) : null };
@@ -178,11 +184,20 @@ const ROUTE_EVENT = "rei:route";
 /** The current route: the address's path and query. */
 export const currentRoute = (): string => window.location.pathname + window.location.search;
 
-/** Moves the app to a route ("/s/abc", "/settings/memory") without reloading, as a new history entry unless `replace`. */
+/** Marks the extra history entry a page with unsaved edits keeps on top of itself, so the browser's Back can ask first. */
+export const NAVIGATION_GUARD = "reiSettingsGuard";
+export const onNavigationGuard = (): boolean =>
+  (window.history.state as Record<string, unknown> | null)?.[NAVIGATION_GUARD] === true;
+
+/**
+ * Moves the app to a route ("/s/abc", "/settings/memory") without reloading, as a new history entry unless `replace`.
+ * A guard entry is not a page: the new route takes its place, so Back goes to the page under it once.
+ */
 export function navigate(route: string, options: { replace?: boolean } = {}): void {
   const to = pathOf(route);
   if (to === currentRoute() && !window.location.hash) return;
-  if (options.replace) window.history.replaceState(window.history.state, "", to);
+  if (onNavigationGuard()) window.history.replaceState(null, "", to);
+  else if (options.replace) window.history.replaceState(window.history.state, "", to);
   else window.history.pushState(null, "", to);
   window.dispatchEvent(new Event(ROUTE_EVENT));
 }

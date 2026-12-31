@@ -50,6 +50,9 @@ describe("SandboxNetworkSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     expect(screen.getByRole("alert").textContent).toContain("already on the list");
     fireEvent.click(screen.getByRole("button", { name: "Restore defaults" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Restore the default whitelist?" });
+    expect(update).not.toHaveBeenCalled();
+    fireEvent.click(within(ask).getByRole("button", { name: "Restore defaults" }));
     await waitFor(() => expect(update).toHaveBeenCalledWith({ reset: true }));
     expect(await list().findByText("github.com")).toBeTruthy();
   });

@@ -165,3 +165,9 @@ describe("parseSettingsRoute", () => {
     expect(parseSettingsRoute(settingsHref("general"))).toEqual({ section: "general", id: null });
   });
 });
+
+it("opens Usage at the caller in the address", () => {
+  expect(parseSettingsRoute("/settings/usage/all")).toEqual({ section: "usage", id: "all" });
+  expect(parseSettingsRoute("/settings/usage/caller%201")).toEqual({ section: "usage", id: "caller 1" });
+  expect(parseSettingsRoute("/settings/usage")).toEqual({ section: "usage", id: null });
+});

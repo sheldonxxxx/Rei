@@ -33,7 +33,7 @@ const clickEvent = (data: unknown) => {
 };
 
 describe("push", () => {
-  it("shows the title and body, tagged by session so a repeat replaces it, with the route built from the ids", async () => {
+  it("shows the title and body, tagged so a repeat replaces it, with the route built from the ids", async () => {
     const sw = worker();
     const { event, waits } = pushEvent({
       event: "trigger_report",
@@ -49,11 +49,27 @@ describe("push", () => {
       "Morning brief",
       expect.objectContaining({
         body: "Three meetings",
-        tag: "session:ses_1",
+        tag: "session:ses_1:a:run_1",
         renotify: true,
         data: { path: "/s/ses_1?m=a%3Arun_1" },
       }),
     );
+  });
+
+  it("keeps two reminders and two rings of one chat apart, but one notification for its replies", () => {
+    const sw = worker();
+    const tag = (payload: object) => {
+      handlers().onPush(pushEvent({ sessionId: "ses_1", title: "t", body: "b", ...payload }).event, sw);
+      return (sw.registration.showNotification.mock.lastCall![1] as { tag?: string }).tag;
+    };
+    const pills = tag({ event: "trigger_report", messageId: "a:run_1", body: "Take pills" });
+    expect(tag({ event: "trigger_report", messageId: "a:run_2", body: "Call the school" })).not.toBe(pills);
+    expect(tag({ event: "trigger_report", messageId: "a:run_1", body: "Take pills" })).toBe(pills);
+    const ring = tag({ event: "ring", body: "Door" });
+    expect(tag({ event: "ring", body: "Oven" })).not.toBe(ring);
+    expect(tag({ event: "ring", body: "Door" })).toBe(ring);
+    const reply = tag({ event: "session_done", messageId: "m1" });
+    expect(tag({ event: "session_done", messageId: "m2" })).toBe(reply);
   });
 
   it("always shows something, and never takes a route from outside the app", async () => {
@@ -82,7 +98,20 @@ describe("push", () => {
 });
 
 describe("notification click", () => {
-  it("focuses an open window of the app and moves it to the route", async () => {
+  /** An open page that answers the worker, as main.tsx does. */
+  const answers = vi.fn((_message: unknown, ports: MessagePort[]) => ports[0]!.postMessage({ ok: true }));
+
+  it("moves an open window inside the app, without loading it again", async () => {
+    const win = { url: "https://ai.example.com/s/other", focus: vi.fn(), navigate: vi.fn(), postMessage: answers };
+    win.focus.mockResolvedValue(win);
+    const { event, waits } = clickEvent({ path: "/s/ses_1" });
+    handlers().onNotificationClick(event, worker([win]));
+    await Promise.all(waits);
+    expect(answers).toHaveBeenCalledWith({ type: "navigate", path: "/s/ses_1" }, [expect.anything()]);
+    expect(win.navigate).not.toHaveBeenCalled();
+  });
+
+  it("focuses an open window of the app and loads the route there when the page does not answer", async () => {
     const win = {
       url: "https://ai.example.com/s/other",
       focused: false,
@@ -113,7 +142,7 @@ describe("notification click", () => {
     const { event, waits } = clickEvent({ path: "/s/ses_1" });
     handlers().onNotificationClick(event, worker([win]));
     await Promise.all(waits);
-    expect(win.postMessage).toHaveBeenCalledWith({ type: "navigate", path: "/s/ses_1" });
+    expect(win.postMessage).toHaveBeenCalledWith({ type: "navigate", path: "/s/ses_1" }, [expect.anything()]);
   });
 
   it("opens a new window when none is open, at the start without a route, and reads an older worker's hash route", async () => {

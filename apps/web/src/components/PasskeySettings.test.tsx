@@ -89,6 +89,9 @@ describe("PasskeySettings", () => {
     expect(await screen.findByText(/MacBook/)).toBeTruthy();
     expect(screen.getByText(/synced/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove MacBook" }));
+    expect(await screen.findByRole("alertdialog", { name: "Remove MacBook?" })).toBeTruthy();
+    expect(removePasskey).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove passkey" }));
     await waitFor(() => expect(removePasskey).toHaveBeenCalledWith("p1"));
     await waitFor(() => expect(screen.queryByText(/MacBook/)).toBeNull());
   });

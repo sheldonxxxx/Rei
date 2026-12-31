@@ -122,14 +122,14 @@ export function ModelSettingsPage({
     setBusy(true);
     try {
       const next = await api.updateModelSettings({
-        default: settings.default,
         capabilities: { [model]: { contextWindow: null, maxTokens: null } },
       });
       const remaining = { ...drafts };
       delete remaining[model];
-      setSettings(next);
+      // Only this model's limits were saved: another default model or other limits still wait for Save.
+      setSettings((current) => ({ ...next, default: current?.default ?? next.default }));
       setDrafts(remaining);
-      markSaved({ model: next.default, drafts: remaining });
+      markSaved({ model: next.default, drafts: {} });
       setSaved(true);
     } catch (reason) {
       setError(describeError(reason));

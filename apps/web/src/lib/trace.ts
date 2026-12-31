@@ -5,10 +5,9 @@ import { CLASS_LABEL } from "./policy.ts";
 export function duration(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return "…";
   if (ms < 1000) return `${Math.round(ms)} ms`;
-  const s = ms / 1000;
-  if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)} s`;
-  const m = Math.floor(s / 60);
-  return `${m} min ${Math.round(s - m * 60)} s`;
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${ms < 9950 ? (ms / 1000).toFixed(1) : s} s`;
+  return `${Math.floor(s / 60)} min ${s % 60} s`;
 }
 
 const throughputNumber = new Intl.NumberFormat(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });

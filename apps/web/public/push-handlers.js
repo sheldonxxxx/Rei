@@ -36,10 +36,23 @@
     return path.indexOf("#/") === 0 ? path.slice(1) : "/";
   }
 
-  /** Shows the notification. One per chat: a newer one for the same session replaces the older and alerts again. */
+  /**
+   * What a new notification replaces. One per chat: a newer one for the same session takes the older one's place. A
+   * reminder or a ring is a thing of its own, so only a repeat of the same one replaces it.
+   */
+  function tagOf(p) {
+    var sessionId = str(p.sessionId, 100);
+    if (!sessionId) return undefined;
+    var tag = "session:" + sessionId;
+    if (p.event === "trigger_report" && str(p.messageId, 200)) return tag + ":" + str(p.messageId, 200);
+    if (p.event === "ring") return tag + ":ring:" + str(p.title, 100) + ":" + str(p.body, 300);
+    return tag;
+  }
+
+  /** Shows the notification, in the place of the one it replaces, and alerts again. */
   function onPush(event, sw) {
     var p = parsePayload(event);
-    var tag = str(p.sessionId, 100) ? "session:" + str(p.sessionId, 100) : undefined;
+    var tag = tagOf(p);
     var options = { body: str(p.body, 300), data: { path: routeOf(p) } };
     if (tag) {
       options.tag = tag;
@@ -47,6 +60,25 @@
     }
     // A push that shows nothing would make the browser warn the user, so something is always shown.
     event.waitUntil(sw.registration.showNotification(str(p.title, 100) || FALLBACK_TITLE, options));
+  }
+
+  var ANSWER_MS = 1000;
+
+  /**
+   * Asks an open window to move to `path` itself, so nothing in it reloads. Resolves false when the page does not answer
+   * (one from before it learned to, or one still loading).
+   */
+  function askWindow(win, path) {
+    return new Promise((resolve) => {
+      var channel = new MessageChannel();
+      var timer = setTimeout(() => resolve(false), ANSWER_MS);
+      channel.port1.onmessage = () => {
+        clearTimeout(timer);
+        channel.port1.close();
+        resolve(true);
+      };
+      win.postMessage({ type: "navigate", path: path }, [channel.port2]);
+    });
   }
 
   /** Focuses a window of the app and moves it to the notification's place, or opens one. */
@@ -64,8 +96,9 @@
         if (!client) return sw.clients.openWindow(target);
         return Promise.resolve(client.focus()).then((focused) => {
           var win = focused || client;
-          if (typeof win.navigate === "function") return win.navigate(target);
-          win.postMessage({ type: "navigate", path: path });
+          return askWindow(win, path).then((moved) => {
+            if (!moved && typeof win.navigate === "function") return win.navigate(target);
+          });
         });
       }),
     );

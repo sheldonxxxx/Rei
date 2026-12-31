@@ -182,11 +182,40 @@ describe("ModelSettingsPage", () => {
 
     await waitFor(() =>
       expect(api.updateModelSettings).toHaveBeenCalledWith({
-        default: "gpt-6.1-sol",
         capabilities: { "gpt-6.1-sol": { contextWindow: null, maxTokens: null } },
       }),
     );
     expect((screen.getByLabelText("Context window") as HTMLInputElement).value).toBe("");
+  });
+
+  it("clearing limits leaves another default model unsaved and still chosen", async () => {
+    const entered = {
+      ...withLimits,
+      capabilities: [
+        {
+          id: "gpt-6.1-sol",
+          contextWindow: { value: 16_384, source: "custom" },
+          maxTokens: { value: null, source: "unknown" },
+        },
+      ],
+    };
+    const api = {
+      ...limitsApi(),
+      getModelSettings: vi.fn().mockResolvedValue(entered),
+      updateModelSettings: vi.fn().mockResolvedValue(withLimits),
+    };
+    render(<ModelSettingsPage api={api as never} />);
+    const pick = (await screen.findByLabelText("Default model for new agents")) as HTMLSelectElement;
+    const other = [...pick.options].map((o) => o.value).find((v) => v !== "gpt-6.1-sol")!;
+    fireEvent.change(pick, { target: { value: other } });
+    await openLimits();
+    fireEvent.change(await screen.findByLabelText("Model"), { target: { value: "gpt-6.1-sol" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear entered values" }));
+    await waitFor(() => expect(api.updateModelSettings).toHaveBeenCalledTimes(1));
+    expect(api.updateModelSettings.mock.calls[0]![0]).not.toHaveProperty("default");
+    expect(await screen.findByText("Unsaved changes")).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Defaults" }), { button: 0, ctrlKey: false });
+    expect((screen.getByLabelText("Default model for new agents") as HTMLSelectElement).value).toBe(other);
   });
 
   it("disables clearing when the model has no entered limits", async () => {

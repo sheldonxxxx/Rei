@@ -445,6 +445,12 @@ describe("the Skills page's routes", () => {
     });
     expect(edited.body.skill).toMatchObject({ version: 2, description: "New description.", author: "user" });
     expect((await s.client.get(`/api/skills/${id}`)).body.versions[0].note).toBe("Edited on the Skills page");
+    // Files edited from an older version are refused, so a newer save is not overwritten.
+    const stale = await s.client.call("PATCH", `/api/skills/${id}`, {
+      body: { files: skill("edited", [], "Older text."), expectedVersion: 1 },
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe("skill_changed");
     const renamed = await s.client.call("PATCH", `/api/skills/${id}`, { body: { files: skill("other") } });
     expect(renamed.status).toBe(400);
     expect(renamed.body.error.message).toMatch(/can't be changed/);

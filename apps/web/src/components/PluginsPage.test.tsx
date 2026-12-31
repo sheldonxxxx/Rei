@@ -1,7 +1,9 @@
 import type { PluginDetail, PluginPackage } from "@rei/protocol";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
+import { fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
 import type { Api } from "../api/client.ts";
+import { ApiError } from "../api/client.ts";
 import { currentRoute } from "../lib/route.ts";
 import { PluginsPage } from "./PluginsPage.tsx";
 
@@ -125,4 +127,76 @@ it("keeps built-in plugins read only and reports fetch failures", async () => {
   await screen.findByText("Read before writing.");
   expect(screen.queryByRole("button", { name: "Edit plugin" })).toBeNull();
   expect(screen.queryByText("Remove plugin")).toBeNull();
+});
+
+it("keeps the cursor in a skill's or connection's name while it is typed", async () => {
+  const user = userEvent.setup();
+  const api = setup("new");
+  await user.type(screen.getByLabelText("Name"), "my-plugin");
+  await user.type(screen.getByLabelText("Description"), "Useful");
+  await user.click(screen.getByText("Add skill"));
+  await user.click(screen.getByText("Add connection"));
+  await user.click(screen.getByLabelText("skill-1"));
+  await user.clear(screen.getByLabelText("Skill name"));
+  await user.type(screen.getByLabelText("Skill name"), "weekly");
+  await user.clear(screen.getByLabelText("Connection name"));
+  await user.type(screen.getByLabelText("Connection name"), "mail");
+  await user.type(screen.getByLabelText("Server URL"), "https://mail.example/mcp");
+  await user.click(screen.getByText("Save plugin"));
+  // The connection still reads the renamed skill first.
+  await waitFor(() =>
+    expect(api.createPlugin).toHaveBeenCalledWith({
+      package: {
+        formatVersion: 1,
+        name: "my-plugin",
+        description: "Useful",
+        skills: [{ name: "weekly", files: expect.any(Array) }],
+        mcp: [{ name: "mail", url: "https://mail.example/mcp", auth: "none", skills: ["weekly"] }],
+      },
+    }),
+  );
+});
+
+it("does not save over a revision made while the plugin was being edited, unless asked to", async () => {
+  const api = {
+    getPlugins: vi.fn().mockResolvedValue({ plugins: [detail] }),
+    getPlugin: vi.fn().mockResolvedValue({ plugin: detail }),
+    updatePlugin: vi.fn().mockResolvedValue({ plugin: { ...detail, revision: 4 } }),
+  };
+  const el = (rev: number) => <PluginsPage api={api as unknown as Api} agents={[]} id="p1" rev={rev} />;
+  const view = render(el(0));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit plugin" }));
+  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Mine" } });
+  api.getPlugin.mockResolvedValue({ plugin: { ...detail, revision: 3 } });
+  view.rerender(el(1));
+  expect(await screen.findByText(/This plugin changed while you were editing/)).toBeTruthy();
+  expect((screen.getByText("Save plugin") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Keep mine" }));
+  fireEvent.click(screen.getByText("Save plugin"));
+  await waitFor(() =>
+    expect(api.updatePlugin).toHaveBeenCalledWith("p1", {
+      expectedRevision: 3,
+      package: expect.objectContaining({ description: "Mine" }),
+    }),
+  );
+});
+
+it("says that the plugin changed when the server refuses the save, and keeps the text", async () => {
+  const api = setup("p1", {
+    updatePlugin: vi.fn().mockRejectedValue(new ApiError(409, "plugin_changed", "The plugin changed.")),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit plugin" }));
+  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Mine" } });
+  api.getPlugin.mockResolvedValue({ plugin: { ...detail, revision: 3 } });
+  fireEvent.click(screen.getByText("Save plugin"));
+  expect(await screen.findByText(/This plugin changed while you were editing/)).toBeTruthy();
+  expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("Mine");
+});
+
+it("shows why removing a plugin failed in the dialog", async () => {
+  setup("p1", { deletePlugin: vi.fn().mockRejectedValue(new ApiError(500, "internal_error", "The disk is full.")) });
+  fireEvent.click(await screen.findByRole("button", { name: "Remove plugin" }));
+  const dialog = await screen.findByRole("alertdialog");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Remove plugin" }));
+  expect(await within(dialog).findByText(/disk is full/)).toBeTruthy();
 });

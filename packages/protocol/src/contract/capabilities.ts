@@ -101,6 +101,9 @@ export const SkillSavedResponseSchema = obj({ skill: SkillSummarySchema });
 true satisfies Same<Static<typeof SkillSavedResponseSchema>, SkillSavedResponse>;
 export const UpdateSkillRequestSchema = obj({
   files: opt(arr(SkillFileSchema)),
+  expectedVersion: opt(
+    int({ description: "The version the files were edited from; refused when the skill has a newer one." }),
+  ),
   restore: opt(int({ description: "A version number to make a new version from." })),
   agents: opt(nullable(arr(str()))),
 });
@@ -147,7 +150,7 @@ export const updateSkillRoute = defineRoute({
   path: "/api/skills/:id",
   tag: "skills",
   summary: "Edit a skill's files, restore an old version, or set which agents see it.",
-  description: 'Errors: "not_found", "bad_request".',
+  description: 'Errors: "not_found", "bad_request", "skill_changed" (409).',
   body: UpdateSkillRequestSchema,
   response: SkillSavedResponseSchema,
 });

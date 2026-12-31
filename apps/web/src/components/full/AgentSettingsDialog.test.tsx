@@ -1,6 +1,7 @@
-import { expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@/test/render.tsx";
+import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
 import type { Api } from "../../api/client.ts";
+import { leaveSafely } from "../../lib/unsaved.tsx";
 import { agent } from "../../test/fixtures.ts";
 import { AgentSettingsDialog } from "./AgentSettingsDialog.tsx";
 
@@ -261,4 +262,73 @@ it("edits and saves the agent description", async () => {
       description: "Specializes in calendar and inbox triage.",
     }),
   );
+});
+
+describe("closing with unsaved edits", () => {
+  function open(mode: "agent" | "model" = "agent") {
+    const onClose = vi.fn();
+    const onChangeLook = vi.fn();
+    render(
+      <AgentSettingsDialog
+        agent={agent()}
+        mode={mode}
+        wide
+        api={{ getConnectors: vi.fn().mockResolvedValue({ connectors: [] }) } as unknown as Api}
+        onClose={onClose}
+        onChangeLook={onChangeLook}
+      />,
+    );
+    return { onClose, onChangeLook };
+  }
+  const describe_ = () => fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Long text" } });
+  const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+  it("asks on Escape, the Close button and a clicked notification, and keeps the text", async () => {
+    const { onClose } = open();
+    describe_();
+    for (const leave of [
+      () => fireEvent.keyDown(screen.getByLabelText("Description"), { key: "Escape" }),
+      () => press("Close settings"),
+      () => act(() => leaveSafely(onClose)),
+    ]) {
+      leave();
+      expect(await screen.findByText("Discard unsaved changes?")).toBeTruthy();
+      press("Keep editing");
+      expect(onClose).not.toHaveBeenCalled();
+    }
+    expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("Long text");
+    press("Close settings");
+    await screen.findByText("Discard unsaved changes?");
+    press("Discard");
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks before the look picker takes its place", async () => {
+    const { onChangeLook } = open();
+    describe_();
+    press("Change look…");
+    expect(await screen.findByText("Discard unsaved changes?")).toBeTruthy();
+    press("Keep editing");
+    expect(screen.getByLabelText("Description")).toBeTruthy();
+    press("Change look…");
+    await screen.findByText("Discard unsaved changes?");
+    press("Discard");
+    await waitFor(() => expect(onChangeLook).toHaveBeenCalledTimes(1));
+  });
+
+  it("closes at once with nothing edited, and with Cancel", () => {
+    const { onClose } = open();
+    press("Close settings");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    describe_();
+    press("Cancel");
+    expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves an Escape that closes an input method's list alone", () => {
+    const { onClose } = open();
+    fireEvent.keyDown(screen.getByLabelText("Description"), { key: "Escape", isComposing: true });
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.queryByText("Discard unsaved changes?")).toBeNull();
+  });
 });

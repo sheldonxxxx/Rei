@@ -652,7 +652,7 @@ function TrashView({ api, rev }: { api: Api; rev: number }) {
   }
   return (
     <div className="knowledge-trash mx-auto flex max-w-3xl flex-col gap-4 p-5 max-md:p-3.5">
-      {error && <InlineAlert>{error}</InlineAlert>}
+      {error && !purging && <InlineAlert>{error}</InlineAlert>}
       {pages === null ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : pages.length === 0 ? (
@@ -682,7 +682,16 @@ function TrashView({ api, rev }: { api: Api; rev: number }) {
               >
                 Restore
               </Button>
-              <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={() => setPurging(p)}>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                disabled={busy}
+                onClick={() => {
+                  setError("");
+                  setPurging(p);
+                }}
+              >
                 Delete permanently
               </Button>
             </li>
@@ -698,10 +707,14 @@ function TrashView({ api, rev }: { api: Api; rev: number }) {
               be undone.
             </p>
           }
+          error={error}
           busy={busy}
           confirmLabel="Delete permanently"
           busyLabel="Deleting…"
-          onCancel={() => setPurging(null)}
+          onCancel={() => {
+            setPurging(null);
+            setError("");
+          }}
           onConfirm={() =>
             void act(() => api.purgeKnowledgePage(purging.id)).then((ok) => {
               if (ok) setPurging(null);

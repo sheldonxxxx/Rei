@@ -94,6 +94,9 @@ it("edits a saved provider without resending its key, and removes it", async () 
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
   fireEvent.click(screen.getByRole("button", { name: "Remove Speech" }));
+  expect(await screen.findByRole("alertdialog", { name: "Remove Speech?" })).toBeTruthy();
+  expect(api.removeProvider).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Remove provider" }));
   await screen.findByText("Removed Speech.");
   expect(api.removeProvider).toHaveBeenCalledWith("speech");
   await waitFor(() => expect(screen.getByText("No transcription providers connected.")).toBeTruthy());

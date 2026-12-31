@@ -1,5 +1,5 @@
 import type { EmbeddingSetupSettings, SaveEmbeddingSetupSettings } from "@rei/protocol";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Field, FieldGroup, FieldLabel } from "@/components/primitives/field.tsx";
 import { Input } from "@/components/primitives/input.tsx";
@@ -7,6 +7,8 @@ import { NativeSelect } from "@/components/primitives/native-select.tsx";
 import { Textarea } from "@/components/primitives/textarea.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
+import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 
 const OMLX_PROFILE = {
   id: "mlx-community/embeddinggemma-2-6bit",
@@ -37,28 +39,61 @@ export function EmbeddingSettings({ api, onSaved }: { api: Api; onSaved: () => v
   // Save is allowed only for the values that passed Test connection; any edit clears this.
   const [verified, setVerified] = useState(false);
   const [dims, setDims] = useState<number | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // `profile` follows the other values, so it is not an edit of its own.
+  const { provider, baseUrl, apiModel } = settings;
+  const { dirty, markSaved } = useDirtyBaseline({
+    provider,
+    baseUrl,
+    apiModel,
+    docTemplate,
+    queryTemplate,
+    contextTokens,
+    key,
+  });
+  useReportUnsaved(dirty);
+  const apply = useCallback(
+    (value: EmbeddingSetupSettings) => {
+      const values = {
+        docTemplate: value.profile?.docTemplate ?? "$" + "{t}",
+        queryTemplate: value.profile?.queryTemplate ?? "$" + "{q}",
+        contextTokens: value.profile?.contextTokens ?? 512,
+      };
+      setSettings(value);
+      setDocTemplate(values.docTemplate);
+      setQueryTemplate(values.queryTemplate);
+      setContextTokens(values.contextTokens);
+      markSaved({
+        provider: value.provider,
+        baseUrl: value.baseUrl,
+        apiModel: value.apiModel,
+        ...values,
+        key: "",
+      });
+    },
+    [markSaved],
+  );
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` re-runs the request after "Try again"; the request does not read it.
   useEffect(() => {
     let active = true;
+    setLoading(true);
+    setLoadError(null);
     void api
       .getEmbeddingSetup()
       .then((value) => {
-        if (!active) return;
-        setSettings(value ?? EMPTY);
-        setDocTemplate(value?.profile?.docTemplate ?? "$" + "{t}");
-        setQueryTemplate(value?.profile?.queryTemplate ?? "$" + "{q}");
-        setContextTokens(value?.profile?.contextTokens ?? 512);
-        setLoading(false);
+        if (active) apply(value ?? EMPTY);
       })
       .catch((e) => {
-        if (active) {
-          setError(describeError(e));
-          setLoading(false);
-        }
+        if (active) setLoadError(describeError(e));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [api]);
+  }, [api, apply, attempt]);
   const unverify = () => {
     setSaved(false);
     setVerified(false);
@@ -89,6 +124,8 @@ export function EmbeddingSettings({ api, onSaved }: { api: Api; onSaved: () => v
       .finally(() => setBusy(false));
   };
   const needsTest = settings.provider !== "off";
+  // Without the saved values the form would offer "Off", and saving that turns the provider off.
+  if (loadError) return <InlineAlert onRetry={() => setAttempt((n) => n + 1)}>{loadError}</InlineAlert>;
   return (
     <form
       className="grid min-w-0 gap-4"
@@ -101,7 +138,7 @@ export function EmbeddingSettings({ api, onSaved }: { api: Api; onSaved: () => v
         void (async () => {
           try {
             const result = await api.saveEmbeddingSetup(formValues());
-            setSettings(result);
+            apply(result);
             setKey("");
             setSaved(true);
             setVerified(result.provider !== "off");

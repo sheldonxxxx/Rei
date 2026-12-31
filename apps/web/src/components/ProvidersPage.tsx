@@ -9,7 +9,9 @@ import { NativeSelect } from "@/components/primitives/native-select.tsx";
 import { TagInput } from "@/components/primitives/tag-input.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
+import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
 import { useOpenAiOAuth } from "../lib/useOpenAiOAuth.ts";
+import { ConfirmDialog } from "./dialogParts.tsx";
 import { Modal } from "./Modal.tsx";
 import { PageShell } from "./PageShell.tsx";
 
@@ -68,6 +70,13 @@ export function ProvidersPage({
   const [scanResult, setScanResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<ProviderConnection | null>(null);
+  // What Save would write. A ChatGPT sign-in has no Save, so its form holds nothing to lose.
+  const { dirty, markSaved } = useDirtyBaseline(
+    { name, baseUrl, endpointApi, models, imageModels, apiKey },
+    { name: "OpenAI", baseUrl: "", endpointApi: "chat", models: [], imageModels: [], apiKey: "" },
+  );
+  useReportUnsaved(dirty && !(kind === "openai" && auth === "oauth"));
 
   const listGeneration = useRef(0);
   const active = useRef(false);
@@ -105,17 +114,21 @@ export function ProvidersPage({
     setOriginalAuth(null);
     setChoice(next);
     setAuth(next === "openai" ? "oauth" : "api_key");
-    setName(
-      next === "openai"
-        ? "OpenAI"
-        : next === "opencode-go"
-          ? "OpenCode Go"
-          : next === "gemini"
-            ? "Gemini"
-            : "My endpoint",
-    );
+    const fresh = {
+      name:
+        next === "openai"
+          ? "OpenAI"
+          : next === "opencode-go"
+            ? "OpenCode Go"
+            : next === "gemini"
+              ? "Gemini"
+              : "My endpoint",
+      baseUrl: next === "opencode-go" ? OPENCODE_GO_BASE_URL : next === "gemini" ? GEMINI_BASE_URL : "",
+    };
+    markSaved({ ...fresh, endpointApi: "chat", models: [], imageModels: [], apiKey: "" });
+    setName(fresh.name);
     setApiKey("");
-    setBaseUrl(next === "opencode-go" ? OPENCODE_GO_BASE_URL : next === "gemini" ? GEMINI_BASE_URL : "");
+    setBaseUrl(fresh.baseUrl);
     setEndpointApi("chat");
     setModels([]);
     setImageModels([]);
@@ -133,6 +146,14 @@ export function ProvidersPage({
     setEndpointApi(row.api ?? "chat");
     setModels(row.models);
     setImageModels(row.imageModels ?? []);
+    markSaved({
+      name: row.name,
+      baseUrl: row.baseUrl ?? "",
+      endpointApi: row.api ?? "chat",
+      models: row.models,
+      imageModels: row.imageModels ?? [],
+      apiKey: "",
+    });
     setOtherModels([]);
     setModelInfo(undefined);
     setScanResult(null);
@@ -175,8 +196,10 @@ export function ProvidersPage({
           `${saved.replacedModels.map((entry) => entry.from).join(", ")} ${saved.replacedModels.length === 1 ? "was" : "were"} removed from the list, so agents and defaults that used ${saved.replacedModels.length === 1 ? "it" : "them"} now use ${to}.`,
         );
       }
+      const emptyUrl = go ? OPENCODE_GO_BASE_URL : kind === "gemini" ? GEMINI_BASE_URL : "";
+      markSaved({ name, baseUrl: emptyUrl, endpointApi: "chat", models: [], imageModels: [], apiKey: "" });
       setApiKey("");
-      setBaseUrl(go ? OPENCODE_GO_BASE_URL : kind === "gemini" ? GEMINI_BASE_URL : "");
+      setBaseUrl(emptyUrl);
       setEndpointApi("chat");
       setModels([]);
       setImageModels([]);
@@ -225,6 +248,8 @@ export function ProvidersPage({
     setError(null);
     try {
       await api.removeProvider(id);
+      setRemoving(null);
+      if (editingId === id) choose("openai");
       await reload();
     } catch (e) {
       setError(describeError(e));
@@ -268,7 +293,16 @@ export function ProvidersPage({
             <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => edit(row)}>
               Edit
             </Button>
-            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => void remove(row.id)}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => {
+                setError(null);
+                setRemoving(row);
+              }}
+            >
               Remove
             </Button>
           </div>
@@ -564,6 +598,26 @@ export function ProvidersPage({
           )}
         </div>
       </form>
+      {removing && (
+        <ConfirmDialog
+          title={`Remove ${removing.name}?`}
+          description={
+            <p>
+              Rei forgets this connection and its {removing.auth === "oauth" ? "ChatGPT sign-in" : "API key"}. To use
+              its models again you have to connect it again. This can't be undone.
+            </p>
+          }
+          error={error}
+          busy={busy}
+          confirmLabel="Remove provider"
+          busyLabel="Removing…"
+          onCancel={() => {
+            setRemoving(null);
+            setError(null);
+          }}
+          onConfirm={() => void remove(removing.id)}
+        />
+      )}
       <Modal
         open={oauthInstructionsOpen}
         title="Before you sign in"

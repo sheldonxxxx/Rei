@@ -35,7 +35,7 @@ Whitelist agents reach the whitelist without asking. It is one list for the whol
 - An entry is a host name (`pypi.org`), a wildcard for subdomains (`*.github.com`, which does not match the bare domain), an IP address (`192.168.1.5`), or a network (`10.0.0.0/8`). Entries are lowercased, a trailing dot is dropped, and duplicates are removed.
 - To reach a local-network address, list both its host name and its address (an IP address or a network). A name entry alone does not open the address, and an address entry alone does not open the name. See [Local-network addresses need both the name and the address](#local-network-addresses-need-both-the-name-and-the-address).
 - The list holds at most 200 entries. An entry that is not valid refuses the whole save, and the saved list stays as it was.
-- The out-of-the-box list is the package registries and repository hosts: `pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`, `github.com`, `objects.githubusercontent.com`, `codeload.github.com`. **Restore defaults** brings it back.
+- The out-of-the-box list is the package registries and repository hosts: `pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`, `github.com`, `objects.githubusercontent.com`, `codeload.github.com`. **Restore defaults** brings it back, after a confirmation.
 - Changes apply to the next request an agent makes; no restart is needed.
 
 Storage: the list is a JSON array under the `sandbox_whitelist` key of the `meta` table. Without a saved list, the defaults apply.

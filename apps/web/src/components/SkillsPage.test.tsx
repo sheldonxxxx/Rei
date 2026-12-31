@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@/test/rend
 import type { Api } from "../api/client.ts";
 import { ApiError } from "../api/client.ts";
 import { currentRoute } from "../lib/route.ts";
-import { agent, SKILL_MD, skillResponse, skillSummary } from "../test/fixtures.ts";
+import { agent, SKILL_MD, skillFile, skillResponse, skillSummary } from "../test/fixtures.ts";
 import { newSkillMd, SkillsPage } from "./SkillsPage.tsx";
 
 const dot = agent();
@@ -140,5 +140,61 @@ describe("Skills view: a skill's detail", () => {
   it("says when it is standalone", async () => {
     setup({ getSkill: vi.fn().mockResolvedValue(skillResponse({ skill: skillSummary({ plugin: null }) })) }, "skl1");
     expect(await screen.findByText("Standalone: no plugin owns it")).toBeTruthy();
+  });
+});
+
+describe("Skills view: editing", () => {
+  const files = (body: string) => [
+    skillFile({ content: `---\nname: weekly\ndescription: d\n---\n\n${body}\n` }),
+    skillFile({ path: "scripts/run.sh", content: `echo ${body}` }),
+  ];
+  const at = (version: number, current = version) =>
+    skillResponse({ skill: skillSummary({ version: current }), version, files: files(`v${version}`) });
+  const editor = () => screen.getByLabelText("SKILL.md") as HTMLTextAreaElement;
+
+  it("does not save over a version made meanwhile, and keeps the text for it when asked to", async () => {
+    const getSkill = vi.fn().mockResolvedValue(at(2));
+    const updateSkill = vi.fn().mockResolvedValue({ skill: skillSummary() });
+    const { rerender } = setup({ getSkill, updateSkill }, "skl1", 0, [dot]);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(editor(), { target: { value: "My text" } });
+    getSkill.mockResolvedValue(at(3));
+    rerender(1);
+    expect(await screen.findByText(/Version 3 was saved while you were editing/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Keep my text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    // The other files are the newest version's.
+    await waitFor(() =>
+      expect(updateSkill).toHaveBeenCalledWith("skl1", {
+        expectedVersion: 3,
+        files: [
+          expect.objectContaining({ path: "SKILL.md", content: "My text" }),
+          expect.objectContaining({ path: "scripts/run.sh", content: "echo v3" }),
+        ],
+      }),
+    );
+  });
+
+  it("reads the newer version when the server refuses the save", async () => {
+    const getSkill = vi.fn().mockResolvedValue(at(2));
+    const updateSkill = vi.fn().mockRejectedValue(new ApiError(409, "skill_changed", "The skill changed."));
+    setup({ getSkill, updateSkill }, "skl1", 0, [dot]);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    fireEvent.change(editor(), { target: { value: "My text" } });
+    getSkill.mockResolvedValue(at(3));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText(/Version 3 was saved while you were editing/)).toBeTruthy();
+    expect(editor().value).toBe("My text");
+  });
+
+  it("does not switch to an older version while one is being edited", async () => {
+    const versions = [2, 1].map((version) => ({ ...skillResponse().versions[0]!, version }));
+    setup({ getSkill: vi.fn().mockResolvedValue({ ...at(2), versions }) }, "skl1", 0, [dot]);
+    const view = (await screen.findByRole("button", { name: "View version 1" })) as HTMLButtonElement;
+    expect(view.disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(view.disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Restore version 1" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });

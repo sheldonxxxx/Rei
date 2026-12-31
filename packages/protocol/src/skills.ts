@@ -94,10 +94,12 @@ export interface SkillSavedResponse {
 /**
  * PATCH /api/skills/:id: edit from the trusted UI. `files` replaces the current version's files and makes a new version
  * (SKILL.md must still parse; its name can't change here); `restore` makes a new version from an old one; `agents` sets
- * who sees it. Each change goes to the edit log. Errors: "not_found", "bad_request".
+ * who sees it. Each change goes to the edit log. `expectedVersion` is the version the files were edited from: when the
+ * skill has moved on, nothing is saved. Errors: "not_found", "bad_request", "skill_changed" (409).
  */
 export interface UpdateSkillRequest {
   files?: SkillFile[];
+  expectedVersion?: number;
   restore?: number;
   agents?: AgentId[] | null;
 }

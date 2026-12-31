@@ -90,15 +90,11 @@ describe("RuntimeSettingsPage", () => {
     expect(((await roomForAnswer()) as HTMLInputElement).value).toBe("8000");
     fireEvent.click(save());
     await waitFor(() => expect(api.updateBehaviorSettings).toHaveBeenCalled());
-    expect(api.updateContextSettings.mock.calls[0]![0]).toMatchObject({
-      compaction: { enabled: true, reserveTokens: 8000, keepRecentTokens: 20000, backgroundTokens: 32768 },
-      home: { idleGapMinutes: home.idleGapMinutes, maxTokens: home.maxTokens },
-    });
-    expect(api.updateBehaviorSettings.mock.calls[0]![0]).toMatchObject({
-      runLimits: { maxModelCalls: 20, maxRunMinutes: 30 },
-      generation: { maxOutputTokens: null },
-      memory: { injectProfile: true, injectRecent: false, historyHits: 8 },
-      search: { useOpenAiNativeSearch: false },
+    // Only the edited values are sent: another device may have changed the others since the page opened.
+    expect(api.updateContextSettings).toHaveBeenCalledWith({ compaction: { reserveTokens: 8000 } });
+    expect(api.updateBehaviorSettings).toHaveBeenCalledWith({
+      runLimits: { maxModelCalls: 20 },
+      memory: { injectRecent: false },
     });
     expect(api.updateModelSettings).toHaveBeenCalledWith({ deadlines: { totalMs: 90_000 } });
     expect(await screen.findByText("Saved. Applies from the next model call.")).toBeTruthy();
@@ -118,14 +114,37 @@ describe("RuntimeSettingsPage", () => {
     expect(await screen.findByText("Saved. Applies from the next model call.")).toBeTruthy();
   });
 
-  it("saves an empty output cap as null and the web search switch", async () => {
+  it("leaves the parts nobody edited alone, and shows what the server has now", async () => {
     const api = setup();
+    fireEvent.change(await roomForAnswer(), { target: { value: "8000" } });
+    api.getBehaviorSettings.mockResolvedValue({
+      ...(await api.getBehaviorSettings()),
+      settings: { ...(await api.getBehaviorSettings()).settings, runLimits: { maxModelCalls: 77, maxRunMinutes: 30 } },
+    });
+    fireEvent.click(save());
+    expect(await screen.findByText("Saved. Applies from the next model call.")).toBeTruthy();
+    expect(api.updateBehaviorSettings).not.toHaveBeenCalled();
+    expect(api.updateModelSettings).not.toHaveBeenCalled();
+    openTab("Runs");
+    expect((screen.getByLabelText("Model calls per run") as HTMLInputElement).value).toBe("77");
+  });
+
+  it("saves an empty output cap as null and the web search switch", async () => {
+    const api = apiMock();
+    const capped = await api.getBehaviorSettings();
+    api.getBehaviorSettings.mockResolvedValue({
+      ...capped,
+      settings: { ...capped.settings, generation: { maxOutputTokens: 4000 } },
+    });
+    render(<RuntimeSettingsPage api={api as never} />);
     await roomForAnswer();
+    openTab("Runs");
+    fireEvent.change(screen.getByLabelText("Reply length cap (tokens)"), { target: { value: "" } });
     openTab("Tools");
     fireEvent.click(screen.getByRole("switch", { name: "Use OpenAI's built-in search with OpenAI models" }));
     fireEvent.click(save());
     await waitFor(() => expect(api.updateBehaviorSettings).toHaveBeenCalled());
-    expect(api.updateBehaviorSettings.mock.calls[0]![0]).toMatchObject({
+    expect(api.updateBehaviorSettings).toHaveBeenCalledWith({
       generation: { maxOutputTokens: null },
       search: { useOpenAiNativeSearch: true },
     });
@@ -189,6 +208,9 @@ describe("RuntimeSettingsPage", () => {
     expect(screen.getByRole("tab", { name: "Runs", selected: true })).toBeTruthy();
     expect(api.updateBehaviorSettings).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Reset all to defaults" }));
+    expect(await screen.findByRole("alertdialog", { name: "Reset all runtime settings?" })).toBeTruthy();
+    expect(api.updateContextSettings).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Reset all" }));
     await waitFor(() => expect(api.updateContextSettings).toHaveBeenCalledWith({ compaction: null, home: null }));
     expect(api.updateBehaviorSettings).toHaveBeenCalledWith(null);
     expect(api.updateModelSettings).toHaveBeenCalledWith({

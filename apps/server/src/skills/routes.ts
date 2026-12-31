@@ -10,7 +10,7 @@ import {
 import type { Context, Hono } from "hono";
 import type { AppDeps } from "../http/app.ts";
 import { type ContractOptions, mountRoute } from "../http/contract.ts";
-import { badRequest, notFound } from "../util/errors.ts";
+import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import type { SkillStore } from "./store.ts";
 import { exportZip, importZip } from "./zip.ts";
 
@@ -64,7 +64,10 @@ export function skillRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
   mountRoute(app, updateSkillRoute, contract, (c, { body: b }) => {
     const id = param(c, "id");
     const store_ = skills();
-    if (!store_.get(id)) throw notFound("That skill does not exist.");
+    const found = store_.get(id);
+    if (!found) throw notFound("That skill does not exist.");
+    if (b.files !== undefined && b.expectedVersion !== undefined && b.expectedVersion !== found.skill.version)
+      throw new HttpError(409, "skill_changed", "The skill changed. Read it again before saving.");
     if (b.files !== undefined && b.restore !== undefined)
       throw badRequest("bad_request", "Send either files or restore, not both.");
     if (b.files !== undefined)

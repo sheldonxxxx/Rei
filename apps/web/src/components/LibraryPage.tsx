@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils.ts";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
 import { fileBytes, fileContentUrl, libraryAttachment } from "../lib/library.ts";
+import { UserError } from "../lib/userError.ts";
 import { BackButton } from "./BackButton.tsx";
 import { ConfirmDialog, DialogError } from "./dialogParts.tsx";
 import { FilePreview } from "./FilePreview.tsx";
@@ -65,7 +66,11 @@ export function LibraryPage({
     kind: "folder" | "folderRename" | "purge";
     id?: string;
     value?: string;
+    /** purge: the files it deletes, less the ones already gone after a failure part-way. */
+    fileIds?: string[];
   } | null>(null);
+  // Why the last change failed; the list's own errors are apart, because a change also reloads the list.
+  const [actionError, setActionError] = useState("");
   const upload = useRef<HTMLInputElement>(null);
   const query = {
     q,
@@ -76,10 +81,18 @@ export function LibraryPage({
     ...(tab === "trash" ? { trash: "1" } : {}),
     ...(tab === "favorites" ? { favorite: "1" } : {}),
   };
+  // A page asked for under one view must not land in another: each view's requests carry its number.
+  const view = useRef(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Another view starts with nothing selected; a refresh of the same one keeps the selection.
+  useEffect(() => {
+    setSelected([]);
+    setActionError("");
+  }, [q, type, origin, sort, tab, folder]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `query` is built anew on every render from the values listed; `revision` reloads the list after a change.
   useEffect(() => {
     let cancelled = false;
+    view.current++;
     setLoading(true);
-    setSelected([]);
     const timer = window.setTimeout(() => {
       void api
         .listFiles(query)
@@ -87,6 +100,8 @@ export function LibraryPage({
           (r) => {
             if (!cancelled) {
               setData(r);
+              const shown = new Set(r.files.map((f) => f.id));
+              setSelected((old) => old.filter((id) => shown.has(id)));
               setError("");
               setLoadFailed(false);
             }
@@ -122,21 +137,38 @@ export function LibraryPage({
       cancelled = true;
     };
   }, [api, initialFileId]);
+  /** Runs one change after another over `items`. A failure says how far it got, and the list shows what did change. */
+  async function forEach<T>(items: T[], done: string, change: (item: T) => Promise<unknown>) {
+    let count = 0;
+    try {
+      for (const item of items) {
+        await change(item);
+        count++;
+      }
+    } catch (e) {
+      if (count === 0) throw e;
+      throw new UserError(
+        `${count} of ${items.length} files ${count === 1 ? "was" : "were"} ${done}. ${describeError(e)}`,
+      );
+    } finally {
+      setRevision((n) => n + 1);
+    }
+  }
   async function act(work: () => Promise<unknown>) {
     setBusy(true);
-    setError("");
+    setActionError("");
     try {
       await work();
-      setRevision((n) => n + 1);
     } catch (e) {
-      setError(describeError(e));
+      setActionError(describeError(e));
     } finally {
       setBusy(false);
     }
   }
-  const each = (patch: Parameters<Api["patchFile"]>[1]) =>
+  const each = (done: string, patch: Parameters<Api["patchFile"]>[1]) =>
     act(async () => {
-      for (const id of selected) await api.patchFile(id, patch);
+      await forEach(selected, done, (id) => api.patchFile(id, patch));
+      setSelected([]);
     });
   const currentFolder = data.folders.find((f) => f.id === folder);
   const filtered = Boolean(q || type || origin);
@@ -284,9 +316,9 @@ export function LibraryPage({
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           e.target.value = "";
-          void act(async () => {
-            for (const file of files) await api.uploadLibraryFile(file, { folderId: folder || undefined });
-          });
+          void act(() =>
+            forEach(files, "uploaded", (file) => api.uploadLibraryFile(file, { folderId: folder || undefined })),
+          );
         }}
       />
       <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-auto p-6 max-md:gap-4 max-md:p-3.5">
@@ -358,6 +390,7 @@ export function LibraryPage({
                     void act(async () => {
                       await api.deleteLibraryFolder(folder);
                       setFolder("");
+                      setRevision((n) => n + 1);
                     })
                   }
                 >
@@ -368,6 +401,7 @@ export function LibraryPage({
           </nav>
         )}
         <div className="library-content flex min-w-0 flex-col gap-4">
+          {actionError && <InlineAlert>{actionError}</InlineAlert>}
           {error && <InlineAlert>{error}</InlineAlert>}
           {busy && <p role="status">Saving changes…</p>}
           {!!selected.length && (
@@ -382,28 +416,38 @@ export function LibraryPage({
               </Button>
               {tab === "trash" ? (
                 <>
-                  <Button variant="outline" type="button" disabled={busy} onClick={() => void each({ trashed: false })}>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void each("restored", { trashed: false })}
+                  >
                     Restore
                   </Button>
                   <Button
                     variant="destructive"
                     type="button"
                     disabled={busy}
-                    onClick={() => setDialog({ kind: "purge" })}
+                    onClick={() => setDialog({ kind: "purge", fileIds: selected })}
                   >
                     Delete permanently
                   </Button>
                 </>
               ) : (
                 <>
-                  <Button variant="outline" type="button" disabled={busy} onClick={() => void each({ favorite: true })}>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void each("added to Favorites", { favorite: true })}
+                  >
                     Favorite
                   </Button>
                   <Button
                     variant="outline"
                     type="button"
                     disabled={busy}
-                    onClick={() => void each({ favorite: false })}
+                    onClick={() => void each("removed from Favorites", { favorite: false })}
                   >
                     Unfavorite
                   </Button>
@@ -412,7 +456,8 @@ export function LibraryPage({
                     value=""
                     disabled={busy}
                     onChange={(e) => {
-                      if (e.target.value) void each({ folderId: e.target.value === "root" ? null : e.target.value });
+                      if (e.target.value)
+                        void each("moved", { folderId: e.target.value === "root" ? null : e.target.value });
                     }}
                   >
                     <option value="">Move to…</option>
@@ -423,7 +468,12 @@ export function LibraryPage({
                       </option>
                     ))}
                   </NativeSelect>
-                  <Button variant="outline" type="button" disabled={busy} onClick={() => void each({ trashed: true })}>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void each("moved to Trash", { trashed: true })}
+                  >
                     Move to Trash
                   </Button>
                 </>
@@ -500,12 +550,18 @@ export function LibraryPage({
                   type="button"
                   disabled={busy}
                   onClick={() => {
+                    const mine = view.current;
                     setBusy(true);
                     void api
                       .listFiles({ ...query, cursor: data.nextCursor! })
                       .then(
-                        (next) => setData((old) => ({ ...next, files: [...old.files, ...next.files] })),
-                        (e) => setError(describeError(e)),
+                        (next) => {
+                          if (mine === view.current)
+                            setData((old) => ({ ...next, files: [...old.files, ...next.files] }));
+                        },
+                        (e) => {
+                          if (mine === view.current) setActionError(describeError(e));
+                        },
                       )
                       .finally(() => setBusy(false));
                   }}
@@ -538,17 +594,22 @@ export function LibraryPage({
           }
           initialValue={dialog.value}
           danger={dialog.kind === "purge"}
-          usage={dialog.kind === "purge" ? { api, fileIds: selected } : undefined}
+          usage={dialog.kind === "purge" ? { api, fileIds: dialog.fileIds ?? [] } : undefined}
           onClose={() => setDialog(null)}
           onSave={async (value) => {
             if (dialog.kind === "purge") {
-              for (const id of selected) await api.purgeFile(id);
-            } else
-              await api.saveLibraryFolder(
-                value,
-                dialog.kind === "folder" ? folder || null : (currentFolder?.parentId ?? null),
-                dialog.id,
-              );
+              const ids = dialog.fileIds ?? [];
+              await forEach(ids, "deleted", async (id) => {
+                await api.purgeFile(id);
+                setDialog((d) => d && { ...d, fileIds: d.fileIds?.filter((x) => x !== id) });
+              });
+              return;
+            }
+            await api.saveLibraryFolder(
+              value,
+              dialog.kind === "folder" ? folder || null : (currentFolder?.parentId ?? null),
+              dialog.id,
+            );
             setRevision((n) => n + 1);
           }}
         />

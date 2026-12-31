@@ -13,6 +13,7 @@ import { agentsLine } from "../lib/agents-line.ts";
 import { navigate, SKILLS_PATH, skillHref } from "../lib/route.ts";
 import { importRequestFor } from "../lib/skills.ts";
 import { ago } from "../lib/time.ts";
+import { useReportUnsaved } from "../lib/unsaved.tsx";
 import { useNow } from "../lib/useNow.ts";
 import { Icon } from "./Icon.tsx";
 import { InlineAlert } from "./InlineAlert.tsx";
@@ -59,6 +60,7 @@ function NewSkill({ api, onCancel }: { api: SkillsApi; onCancel: () => void }) {
   const [body, setBody] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useReportUnsaved(name !== "" || description !== "" || body !== "");
   const nameOk = NAME.test(name);
   const ready = nameOk && description.trim() !== "" && body.trim() !== "";
 

@@ -1,6 +1,6 @@
 import type { BackupRun, BackupSettings } from "@rei/protocol";
 import { BACKUP_RETENTION_MAX } from "@rei/protocol";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/primitives/button.tsx";
 import { Checkbox } from "@/components/primitives/checkbox.tsx";
 import { Field, FieldContent, FieldDescription } from "@/components/primitives/field.tsx";
@@ -14,6 +14,7 @@ import { fileSize } from "../lib/size.ts";
 import { formatWhen } from "../lib/time.ts";
 import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
 import { CopyButton } from "./CopyButton.tsx";
+import { DialogError } from "./dialogParts.tsx";
 import { CompactModal } from "./Modal.tsx";
 import { PageShell } from "./PageShell.tsx";
 import { SaveStatus } from "./SaveStatus.tsx";
@@ -82,12 +83,21 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
   const retentionId = useId();
   const savedId = useId();
 
-  // Every answer to a change is the new state: the form shows it.
+  // What the server had when the form was last filled in, to tell typed values from saved ones.
+  const base = useRef<Draft | null>(null);
+  /** Every answer is the new state. The form follows it, except for typed values that `keepTyped` holds on to. */
   const accept = useCallback(
-    (next: BackupSettings) => {
+    (next: BackupSettings, keepTyped = true) => {
+      const before = base.current;
+      const now = draftOf(next);
+      base.current = now;
       setSettings(next);
-      setDraft(draftOf(next));
-      markSaved(draftOf(next));
+      setDraft((typed) => {
+        if (!keepTyped || !typed || !before) return now;
+        const pick = (key: keyof Draft) => (typed[key] === before[key] ? now[key] : typed[key]);
+        return { time: pick("time"), daily: pick("daily"), weekly: pick("weekly"), monthly: pick("monthly") };
+      });
+      markSaved(now);
     },
     [markSaved],
   );
@@ -109,20 +119,24 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
     const timer = setInterval(() => {
       api
         .getBackups()
-        .then((next) => setSettings(next))
+        .then((next) => accept(next))
         .catch(() => {});
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [api, running]);
+  }, [api, accept, running]);
 
-  const act = async (work: () => Promise<BackupSettings | undefined>, done?: () => void) => {
+  const act = async (
+    work: () => Promise<BackupSettings | undefined>,
+    done?: () => void,
+    { keepTyped = true }: { keepTyped?: boolean } = {},
+  ) => {
     if (busy) return;
     setBusy(true);
     setError(null);
     setSaved(false);
     try {
       const next = await work();
-      if (next) accept(next);
+      if (next) accept(next, keepTyped);
       done?.();
     } catch (e) {
       setError(describeError(e));
@@ -141,6 +155,7 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
         });
       },
       () => setSaved(true),
+      { keepTyped: false },
     );
 
   const startCreate = () =>
@@ -176,6 +191,12 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
     );
   }
 
+  const dialogOpen = password !== null || connecting || forgetting;
+  /** Opens or closes a dialog, without the message of an earlier failure. */
+  const dialog = (change: () => void) => () => {
+    setError(null);
+    change();
+  };
   const ready = settings.repository === "ready";
   const last = settings.lastRun;
   const numberOk = [draft.daily, draft.weekly, draft.monthly].every(
@@ -202,7 +223,7 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
       }
       className="[&>.page-col]:gap-0 [&>.page-col>*+*]:border-t"
     >
-      {error && (
+      {error && !dialogOpen && (
         <p role="alert" className="m-0 pb-4 text-sm text-destructive">
           {error}
         </p>
@@ -231,7 +252,7 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
               variant="ghost"
               size="sm"
               className="text-muted-foreground"
-              onClick={() => setForgetting(true)}
+              onClick={dialog(() => setForgetting(true))}
             >
               Forget repository
             </Button>
@@ -241,7 +262,7 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
             <Button type="button" disabled={busy} onClick={() => void startCreate()}>
               Create repository
             </Button>
-            <Button type="button" variant="outline" disabled={busy} onClick={() => setConnecting(true)}>
+            <Button type="button" variant="outline" disabled={busy} onClick={dialog(() => setConnecting(true))}>
               Connect existing
             </Button>
           </div>
@@ -350,10 +371,10 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
         showClose={false}
         title="Save this password"
         description="It encrypts every backup. Rei shows it only now and cannot recover it: without it the backups cannot be opened. Keep it in your password manager."
-        onClose={() => setPassword(null)}
+        onClose={dialog(() => setPassword(null))}
         footer={
           <>
-            <Button type="button" variant="outline" onClick={() => setPassword(null)}>
+            <Button type="button" variant="outline" onClick={dialog(() => setPassword(null))}>
               Cancel
             </Button>
             <Button
@@ -381,6 +402,7 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
           <Checkbox id={savedId} checked={confirmed} onCheckedChange={(v) => setConfirmed(v === true)} />
           <label htmlFor={savedId}>I saved this password</label>
         </div>
+        {error && <DialogError>{error}</DialogError>}
       </CompactModal>
 
       <CompactModal
@@ -388,10 +410,10 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
         showClose={false}
         title="Connect an existing repository"
         description="The folder already holds a repository from an earlier Rei. Enter the password it was made with."
-        onClose={() => setConnecting(false)}
+        onClose={dialog(() => setConnecting(false))}
         footer={
           <>
-            <Button type="button" variant="outline" onClick={() => setConnecting(false)}>
+            <Button type="button" variant="outline" onClick={dialog(() => setConnecting(false))}>
               Cancel
             </Button>
             <Button
@@ -419,6 +441,7 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
           value={connectPassword}
           onChange={(e) => setConnectPassword(e.target.value)}
         />
+        {error && <DialogError>{error}</DialogError>}
       </CompactModal>
 
       <CompactModal
@@ -427,10 +450,10 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
         showClose={false}
         title="Forget this repository?"
         description="Rei stops backing up and forgets the password. The backups stay in the folder, and you can connect to them again with the password."
-        onClose={() => setForgetting(false)}
+        onClose={dialog(() => setForgetting(false))}
         footer={
           <>
-            <Button type="button" variant="outline" onClick={() => setForgetting(false)}>
+            <Button type="button" variant="outline" onClick={dialog(() => setForgetting(false))}>
               Keep it
             </Button>
             <Button
@@ -448,7 +471,9 @@ export function BackupSettingsPage({ api }: { api: BackupApi }) {
             </Button>
           </>
         }
-      />
+      >
+        {error && <DialogError>{error}</DialogError>}
+      </CompactModal>
     </PageShell>
   );
 }

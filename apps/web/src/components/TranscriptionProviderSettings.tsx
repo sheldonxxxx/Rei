@@ -7,6 +7,8 @@ import { Label } from "@/components/primitives/label.tsx";
 import { TagInput } from "@/components/primitives/tag-input.tsx";
 import type { Api } from "../api/client.ts";
 import { describeError } from "../api/client.ts";
+import { useDirtyBaseline, useReportUnsaved } from "../lib/unsaved.tsx";
+import { ConfirmDialog } from "./dialogParts.tsx";
 import { IconButton } from "./IconButton.tsx";
 
 function selection(row?: ProviderConnection) {
@@ -34,6 +36,14 @@ export function TranscriptionProviderSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [removing, setRemoving] = useState<ProviderConnection | null>(null);
+  const { dirty, markSaved } = useDirtyBaseline(form, selection());
+  useReportUnsaved(dirty);
+  /** Opens a provider in the form, or an empty form. */
+  const open = (row?: ProviderConnection) => {
+    setForm(selection(row));
+    markSaved(selection(row));
+  };
   const current = rows.find((row) => row.id === form.id);
   const endpointChanged = !!current && current.baseUrl !== form.baseUrl;
   const update = (change: Partial<typeof form>) => setForm((previous) => ({ ...previous, ...change }));
@@ -54,7 +64,7 @@ export function TranscriptionProviderSettings({
   }, [api]);
 
   const reset = () => {
-    setForm(selection());
+    open();
     setError("");
   };
   const scan = async () => {
@@ -97,7 +107,7 @@ export function TranscriptionProviderSettings({
         ...(key ? { apiKey: key } : {}),
       });
       setRows((previous) => [...previous.filter((row) => row.id !== saved.id), saved]);
-      setForm(selection());
+      open();
       setNotice(`Saved ${saved.name}.`);
     } catch (cause) {
       setError(describeError(cause));
@@ -112,7 +122,8 @@ export function TranscriptionProviderSettings({
     try {
       await api.removeProvider(row.id);
       setRows((previous) => previous.filter((other) => other.id !== row.id));
-      if (form.id === row.id) setForm(selection());
+      if (form.id === row.id) open();
+      setRemoving(null);
       setNotice(`Removed ${row.name}.`);
     } catch (cause) {
       setError(describeError(cause));
@@ -144,12 +155,20 @@ export function TranscriptionProviderSettings({
               label={`Edit ${row.name}`}
               disabled={busy}
               onClick={() => {
-                setForm(selection(row));
+                open(row);
                 setError("");
                 setNotice("");
               }}
             />
-            <IconButton icon="trash" label={`Remove ${row.name}`} disabled={busy} onClick={() => void remove(row)} />
+            <IconButton
+              icon="trash"
+              label={`Remove ${row.name}`}
+              disabled={busy}
+              onClick={() => {
+                setError("");
+                setRemoving(row);
+              }}
+            />
           </div>
         ))}
       </section>
@@ -248,6 +267,26 @@ export function TranscriptionProviderSettings({
           {notice}
         </p>
       </form>
+      {removing && (
+        <ConfirmDialog
+          title={`Remove ${removing.name}?`}
+          description={
+            <p>
+              Rei forgets this connection and its API key. Services that use its models stop working. This can't be
+              undone.
+            </p>
+          }
+          error={error || null}
+          busy={busy}
+          confirmLabel="Remove provider"
+          busyLabel="Removing…"
+          onCancel={() => {
+            setRemoving(null);
+            setError("");
+          }}
+          onConfirm={() => void remove(removing)}
+        />
+      )}
     </div>
   );
 }

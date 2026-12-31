@@ -1,6 +1,7 @@
 import type { ProviderConnection, SaveProviderConnectionRequest } from "@rei/protocol";
 import { describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@/test/render.tsx";
+import { act, fireEvent, render, screen, waitFor, within } from "@/test/render.tsx";
+import { ApiError } from "../api/client.ts";
 import { ProvidersPage } from "./ProvidersPage.tsx";
 
 const endpoint: ProviderConnection = {
@@ -306,4 +307,17 @@ it("refreshes provider connections and notifies onboarding after a pasted OAuth 
     vi.useRealTimers();
     vi.restoreAllMocks();
   }
+});
+
+it("asks before it removes a provider, and shows a refusal in the dialog", async () => {
+  const api = makeApi();
+  api.removeProvider.mockRejectedValueOnce(new ApiError(409, "in_use", "Rei uses its models."));
+  render(<ProvidersPage api={api as never} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Remove Local AI?" });
+  expect(api.removeProvider).not.toHaveBeenCalled();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Remove provider" }));
+  expect(await within(dialog).findByText(/Rei uses its models/)).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Remove provider" }));
+  expect(await screen.findByText("No providers connected yet.")).toBeTruthy();
 });
