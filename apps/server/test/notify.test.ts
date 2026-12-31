@@ -1,6 +1,7 @@
 import type { NotifyPayload, Trigger } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { DROP_AFTER_MS, PRESENCE_MS, RETRY_DELAYS_MS, RING_DROP_AFTER_MS } from "../src/notify/service.ts";
+import { TakeoverStore } from "../src/store/takeovers.ts";
 import type { TriggerFields } from "../src/triggers/spec.ts";
 import { setProfile, todo, tool, waitPending } from "./helpers/approvals.ts";
 import { type BrowserServer, startBrowserServer } from "./helpers/browser.ts";
@@ -903,6 +904,189 @@ describe("delivery", () => {
     await deliver(next);
     expect(gw.sent("/notify/webpush/send")).toHaveLength(1);
     expect(rows(next)).toHaveLength(0);
+  });
+
+  it("drops pending approval notifications once decided, expired, or cancelled", async () => {
+    const gw = new FakeNotifyGateway();
+    const s = await start(gw);
+    await s.client.post("/api/push/subscriptions", sub(1));
+    await s.client.post("/api/presence", { visible: true });
+
+    const id = await chat(s);
+    const session = s.host.plane.store.sessions.getSessionRow(id)!;
+    const makeApproval = (hash: string) =>
+      s.host.plane.approvals.findOrCreate({
+        session,
+        runId: null,
+        assignedBy: null,
+        tool: "demo_send",
+        args: { hash },
+        argsHash: hash,
+        connector: "demo",
+        operation: "send",
+        actionClass: "send",
+        destination: "sam",
+        summary: `Send ${hash}`,
+        argsPreview: "{}",
+        taint: [],
+        lengths: ["once"],
+        ttlMs: 60_000,
+      }).approval;
+
+    const approved = makeApproval("h-approve");
+    expect(state(s, `notify:approval:${approved.id}`)).toBe("pending");
+    s.host.plane.approvals.approve(approved.id, { length: "once" }, 60_000);
+    expect(state(s, `notify:approval:${approved.id}`)).toBe("dropped");
+
+    const denied = makeApproval("h-deny");
+    expect(state(s, `notify:approval:${denied.id}`)).toBe("pending");
+    s.host.plane.approvals.deny(denied.id);
+    expect(state(s, `notify:approval:${denied.id}`)).toBe("dropped");
+
+    const expired = makeApproval("h-expire");
+    expect(state(s, `notify:approval:${expired.id}`)).toBe("pending");
+    s.clock.advance(24 * 3_600_000);
+    s.host.plane.approvals.expireDue();
+    expect(state(s, `notify:approval:${expired.id}`)).toBe("dropped");
+
+    // Pre-existing decided approval whose outbox row stayed pending is dropped defensively before delivery.
+    const stale = makeApproval("h-stale");
+    s.host.plane.store.db.run("UPDATE approvals SET status = 'cancelled' WHERE id = ?", stale.id);
+    await s.client.post("/api/presence", { visible: false });
+    await deliver(s);
+    expect(state(s, `notify:approval:${stale.id}`)).toBe("dropped");
+    expect(gw.sent("/notify/webpush/send")).toHaveLength(0);
+  });
+
+  it("drops a grouped approval notification only once every item in the group is decided", async () => {
+    const gw = new FakeNotifyGateway();
+    const s = await start(gw);
+    await s.client.post("/api/push/subscriptions", sub(1));
+    await s.client.post("/api/presence", { visible: true });
+
+    const id = await chat(s);
+    const session = s.host.plane.store.sessions.getSessionRow(id)!;
+    const base = {
+      session,
+      runId: null,
+      assignedBy: null,
+      tool: "demo_read",
+      args: {},
+      connector: "demo",
+      operation: "read",
+      actionClass: "read_external" as const,
+      destination: null,
+      summary: "Read item",
+      argsPreview: "{}",
+      taint: [] as const,
+      lengths: ["once"] as const,
+      ttlMs: 60_000,
+    };
+    const grp = s.host.plane.approvals.createGroup("grp_notify_test", [
+      { ...base, callId: "c1", argsHash: "h1" },
+      { ...base, callId: "c2", argsHash: "h2" },
+    ]);
+    expect(state(s, "notify:approval:grp_notify_test")).toBe("pending");
+    s.host.plane.approvals.deny(grp[0]!.id);
+    expect(state(s, "notify:approval:grp_notify_test")).toBe("pending");
+    s.host.plane.approvals.deny(grp[1]!.id);
+    expect(state(s, "notify:approval:grp_notify_test")).toBe("dropped");
+
+    await s.client.post("/api/presence", { visible: false });
+    await deliver(s);
+    expect(gw.sent("/notify/webpush/send")).toHaveLength(0);
+  });
+
+  it("drops pending takeover and location request notifications when they leave pending", async () => {
+    const gw = new FakeNotifyGateway();
+    const s = await start(gw);
+    await s.client.post("/api/push/subscriptions", sub(1));
+    await s.client.post("/api/presence", { visible: true });
+
+    const id = await chat(s);
+    const session = s.host.plane.store.sessions.getSessionRow(id)!;
+    const takeovers = new TakeoverStore(s.host.plane.store);
+    const tk1 = takeovers.create({
+      session,
+      requestedBy: "agent",
+      reason: "Sign in",
+      url: "https://example.com",
+      title: null,
+      runId: null,
+      ttlMs: 60_000,
+    }).takeover;
+    expect(state(s, `notify:takeover:${tk1.id}`)).toBe("pending");
+    takeovers.start(tk1.id);
+    expect(state(s, `notify:takeover:${tk1.id}`)).toBe("dropped");
+    takeovers.end(tk1.id, "cancel", undefined);
+
+    const tk2 = takeovers.create({
+      session,
+      requestedBy: "agent",
+      reason: "Captcha",
+      url: "https://example.com",
+      title: null,
+      runId: null,
+      ttlMs: 60_000,
+    }).takeover;
+    expect(state(s, `notify:takeover:${tk2.id}`)).toBe("pending");
+    takeovers.end(tk2.id, "cancel", undefined);
+    expect(state(s, `notify:takeover:${tk2.id}`)).toBe("dropped");
+
+    const locs = s.host.plane.store.locationRequests;
+    const queueLoc = (locId: string) =>
+      s.host.plane.store.tx(() =>
+        s.host.plane.store.queueNotify({
+          event: "approval",
+          sessionId: id,
+          title: "Location requested",
+          body: "Find nearby",
+          dedupe: `location:${locId}`,
+        }),
+      );
+    const lr1 = locs.create({
+      sessionId: id,
+      runId: null,
+      callId: "l1",
+      taskId: null,
+      purpose: "Nearby",
+      precision: "coarse",
+      autoFulfill: false,
+    });
+    queueLoc(lr1.id);
+    expect(state(s, `notify:approval:location:${lr1.id}`)).toBe("pending");
+    locs.resolve(id, lr1.id, { status: "denied" });
+    expect(state(s, `notify:approval:location:${lr1.id}`)).toBe("dropped");
+
+    const lr2 = locs.create({
+      sessionId: id,
+      runId: null,
+      callId: "l2",
+      taskId: null,
+      purpose: "Nearby",
+      precision: "coarse",
+      autoFulfill: false,
+    });
+    queueLoc(lr2.id);
+    locs.expire(lr2.id);
+    expect(state(s, `notify:approval:location:${lr2.id}`)).toBe("dropped");
+
+    const lr3 = locs.create({
+      sessionId: id,
+      runId: null,
+      callId: "l3",
+      taskId: null,
+      purpose: "Nearby",
+      precision: "coarse",
+      autoFulfill: false,
+    });
+    queueLoc(lr3.id);
+    locs.cancelPendingForSession(id);
+    expect(state(s, `notify:approval:location:${lr3.id}`)).toBe("dropped");
+
+    await s.client.post("/api/presence", { visible: false });
+    await deliver(s);
+    expect(gw.sent("/notify/webpush/send")).toHaveLength(0);
   });
 
   it("drops a chat reply seen before a restart once the device goes idle", async () => {

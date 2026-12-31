@@ -213,6 +213,7 @@ export class TakeoverStore {
         this.#now,
         id,
       );
+      this.app.dropPendingNotify("takeover", id);
       return this.#changed(row);
     });
   }
@@ -226,6 +227,7 @@ export class TakeoverStore {
       notified ? this.#now : null,
       row.id,
     );
+    this.app.dropPendingNotify("takeover", row.id);
     return this.#changed(row);
   }
 

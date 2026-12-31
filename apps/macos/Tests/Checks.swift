@@ -62,6 +62,7 @@ struct Checks {
     print("PASS Markdown block kinds in \(fixtures["markdown"].list.count) protocol fixtures")
     try responseFixtureChecks()
     try versionChecks()
+    try presenceChecks()
     markdownEmbedChecks()
     try linkChecks()
     browserPairingChecks()
@@ -1855,6 +1856,40 @@ extension Checks {
       precondition(threw && draft == before, "invalid source was accepted or mutated draft: \(invalid)")
     }
     print("PASS Knowledge Markdown source parsing round-trip and validation")
+  }
+
+  static func presenceChecks() throws {
+    let start = Date(timeIntervalSince1970: 1_000)
+    var tracker = PresenceTracker(active: false, now: start)
+    precondition(tracker.heartbeatPayload(at: start.addingTimeInterval(25)) == nil)
+    precondition(tracker.recordInput(at: start.addingTimeInterval(120)) == nil)
+
+    let active = tracker.setActive(true, at: start)
+    precondition(active == ["visible": .bool(true), "idleMs": .number(0)])
+    let activeJson = String(data: try JSONEncoder().encode(active), encoding: .utf8)!
+    precondition(!activeJson.contains(".0"), "idleMs must encode as integer: \(activeJson)")
+
+    let hb25 = tracker.heartbeatPayload(at: start.addingTimeInterval(25.4))
+    precondition(hb25 == ["visible": .bool(true), "idleMs": .number(25_400)])
+    let hb125 = tracker.heartbeatPayload(at: start.addingTimeInterval(125))
+    precondition(hb125 == ["visible": .bool(true), "idleMs": .number(125_000)])
+    let hbJson = String(data: try JSONEncoder().encode(hb125!), encoding: .utf8)!
+    precondition(hbJson.contains("125000") && !hbJson.contains("."), "idleMs must encode as integer: \(hbJson)")
+
+    // Short input resets idle time without posting immediately.
+    precondition(tracker.recordInput(at: start.addingTimeInterval(30)) == nil)
+    precondition(tracker.heartbeatPayload(at: start.addingTimeInterval(55)) == ["visible": .bool(true), "idleMs": .number(25_000)])
+
+    // Returning after >= 60s idle emits an immediate report.
+    let returned = tracker.recordInput(at: start.addingTimeInterval(95))
+    precondition(returned == ["visible": .bool(true), "idleMs": .number(0)])
+
+    // Resigning active reports hidden and suppresses heartbeats/input.
+    let hidden = tracker.setActive(false, at: start.addingTimeInterval(100))
+    precondition(hidden == ["visible": .bool(false)])
+    precondition(tracker.heartbeatPayload(at: start.addingTimeInterval(125)) == nil)
+    precondition(tracker.recordInput(at: start.addingTimeInterval(200)) == nil)
+    print("PASS Mac presence tracks active state and integer idleMs")
   }
 
   static func versionChecks() throws {

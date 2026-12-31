@@ -1428,6 +1428,21 @@ export class AppStore {
     this.afterCommit(() => this.onNotifyQueued?.());
   }
 
+  /** Drops a queued notification if it has not been delivered yet (for example, an approval already decided). */
+  dropPendingNotify(event: NotifyEvent, dedupe: string): void {
+    const row = this.db.get<{ id: number }>(
+      "SELECT id FROM outbox WHERE request_id = ? AND kind = 'notify' AND state = 'pending'",
+      `notify:${event}:${dedupe}`,
+    );
+    if (!row) return;
+    this.db.run(
+      "UPDATE outbox SET state = 'dropped', delivered_at = ?, payload = '{}' WHERE id = ? AND state = 'pending'",
+      this.clock.now(),
+      row.id,
+    );
+    this.db.run("DELETE FROM notify_deliveries WHERE outbox_id = ?", row.id);
+  }
+
   /** Writes a line for an agent's home conversation to the outbox, once per `requestId`, in the caller's transaction (so it exists exactly when the thing it tells of does). */
   queueHomeNote(input: { sessionId: string; requestId: string; text: string; trigger?: TriggerMessage }): void {
     const session = this.sessions.getSessionRowAny(input.sessionId);

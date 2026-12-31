@@ -11,12 +11,15 @@ final class AppModel {
       guard oldValue !== workspace else { return }
       listenTask?.cancel()
       listenTask = nil
-      presenceTask?.cancel()
-      presenceTask = nil
+      presence?.stop(reportHidden: oldValue != nil)
+      presence = nil
       if let workspace {
         listenTask = Task { @MainActor in
           await workspace.listen { Alerts.send(id: $0, title: $1) }
         }
+        let controller = PresenceController(api: workspace.api)
+        controller.start()
+        presence = controller
         Task { @MainActor in
           await workspace.refreshPendingApprovals()
         }
@@ -33,7 +36,7 @@ final class AppModel {
   var openSettingsWindow: (() -> Void)?
 
   private var listenTask: Task<Void, Never>?
-  private var presenceTask: Task<Void, Never>?
+  private var presence: PresenceController?
 
   /// Opens Settings at a section, and optionally one item in it.
   func showSettings(_ section: SettingsSection, item: String? = nil, open: OpenWindowAction) {

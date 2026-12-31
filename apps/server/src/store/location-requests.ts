@@ -184,6 +184,7 @@ export class LocationRequestStore {
         );
       }
       const updated = this.row(requestId)!;
+      this.app.dropPendingNotify("approval", `location:${requestId}`);
       this.#emit(updated);
       return updated;
     });
@@ -201,6 +202,7 @@ export class LocationRequestStore {
         requestId,
       );
       const updated = this.row(requestId)!;
+      this.app.dropPendingNotify("approval", `location:${requestId}`);
       this.#emit(updated);
       return updated;
     });
@@ -223,6 +225,7 @@ export class LocationRequestStore {
           now,
           row.id,
         );
+        this.app.dropPendingNotify("approval", `location:${row.id}`);
         this.#emit(this.row(row.id)!);
       }
       return rows;
