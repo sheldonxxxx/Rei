@@ -1580,23 +1580,11 @@ export class AppStore {
   }
 
   /** The report is in the parent's conversation: the parent gains the child's taint, and the row is done. */
-  reportDelivered(row: OutboxRow, parentId: string, report: SessionReport, reportRunId?: string): void {
+  reportDelivered(row: OutboxRow, parentId: string, report: SessionReport): void {
     this.tx(() => {
       // What the child read, the parent now knows: it gains the child's taint labels.
       const child = this.sessions.getSessionRowAny(report.sessionId);
       if (child) this.sessions.addTaint(parentId, JSON.parse(child.taint) as TaintLabel[]);
-      if (reportRunId) {
-        const moved = this.db.run(
-          `UPDATE overlays SET run_id = ? WHERE session_id = ? AND kind = 'approval' AND run_id IS NULL
-           AND ref_id IN (SELECT id FROM approvals WHERE session_id = ? AND run_id = ?
-                          AND (group_id IS NOT NULL OR tool_task_id IS NOT NULL OR provider_task_id IS NOT NULL))`,
-          reportRunId,
-          parentId,
-          report.sessionId,
-          row.request_id.slice("report:".length),
-        ).changes;
-        if (moved) this.viewChanged(parentId);
-      }
       this.db.run(
         "UPDATE outbox SET state = 'delivered', delivered_at = ? WHERE id = ? AND state = 'pending'",
         this.clock.now(),

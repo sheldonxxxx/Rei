@@ -4,7 +4,7 @@ import type { SessionEvent } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import type { RunRow } from "../src/conversation/runs.ts";
 import { DEFAULT_WINDOW } from "../src/conversation/view.ts";
-import { buildView, liveOf } from "../src/conversation/view-model.ts";
+import { buildView, liveOf, type OverlayRow } from "../src/conversation/view-model.ts";
 import { viewSseResponse } from "../src/http/sse.ts";
 import type { SurfacesState } from "../src/surfaces/model.ts";
 import { tool } from "./helpers/approvals.ts";
@@ -384,6 +384,160 @@ describe("the view model", () => {
       ["e:1", "compaction"],
       ["e:2", "reset"],
     ]);
+  });
+
+  it("drops decided run-less resumesTool approvals while keeping pending and run-anchored ones", () => {
+    const approvalOverlay = (id: string, runId: string | null, over: Record<string, unknown>): OverlayRow => ({
+      id,
+      session_id: "ses_1",
+      kind: "approval",
+      ref_id: `ap_${id}`,
+      run_id: runId,
+      task_id: null,
+      entry_id: null,
+      text: `Approval ${id}`,
+      created_at: 10,
+      json: JSON.stringify({
+        id: `ap_${id}`,
+        number: 1,
+        sessionId: "ses_child",
+        sessionTitle: "Worker",
+        agentId: "ag_1",
+        tool: "browser_open",
+        connector: "browser",
+        operation: "open",
+        actionClass: "read_external",
+        destination: null,
+        summary: "Open page",
+        argsPreview: "{}",
+        taint: [],
+        lengths: ["once"],
+        resumesTool: true,
+        createdAt: 10,
+        expiresAt: 100,
+        decidedAt: null,
+        ...over,
+      }),
+    });
+    const entries = [
+      { id: 1, conversationId: "c", kind: "rei.input", data: { runId: "run_a", role: "user", text: "Go", at: 1 } },
+      {
+        id: 2,
+        conversationId: "c",
+        kind: "pi.assistant",
+        model: [{ role: "assistant", content: [{ type: "text", text: "Done." }], stopReason: "stop", timestamp: 2 }],
+      },
+    ] as unknown as EntryRecord[];
+    const runs = new Map([
+      [
+        "run_a",
+        {
+          id: "run_a",
+          status: "completed",
+          kind: "user",
+          entry_id: "1",
+          created_at: 1,
+          started_at: 1,
+        } as unknown as RunRow,
+      ],
+    ]);
+    const viewWith = (overlays: OverlayRow[]) =>
+      buildView({
+        sessionId: "ses_1",
+        origin: "user",
+        entries,
+        before: undefined,
+        live: undefined,
+        inbox: undefined,
+        runs,
+        order: [],
+        queued: new Map(),
+        files: new Map(),
+        overlays,
+        newest: true,
+      });
+
+    expect(
+      viewWith([approvalOverlay("p", null, { status: "pending" })]).items.map((i) => [i.role, i.approval?.id]),
+    ).toEqual([
+      ["user", undefined],
+      ["assistant", undefined],
+      ["approval", "ap_p"],
+    ]);
+
+    expect(
+      viewWith([
+        approvalOverlay("ran", null, { status: "approved", execution: "ran", decidedAt: 20 }),
+        approvalOverlay("denied", null, { status: "denied", decidedAt: 21 }),
+        approvalOverlay("legacy", "run_a", { status: "approved", execution: "ran", decidedAt: 20 }),
+      ]).items.map((i) => i.role),
+    ).toEqual(["user", "assistant"]);
+
+    expect(
+      viewWith([
+        approvalOverlay("own", "run_a", { sessionId: "ses_1", status: "approved", execution: "ran", decidedAt: 20 }),
+      ]).items.map((i) => [i.role, i.approval?.id]),
+    ).toEqual([
+      ["user", undefined],
+      ["assistant", undefined],
+      ["approval", "ap_own"],
+    ]);
+  });
+
+  it("keeps run-less grouped approvals while any member is pending and drops the group once all are decided", () => {
+    const groupOverlay = (id: string, status: string): OverlayRow => ({
+      id,
+      session_id: "ses_1",
+      kind: "approval",
+      ref_id: `ap_${id}`,
+      run_id: null,
+      task_id: null,
+      entry_id: null,
+      text: `Approval ${id}`,
+      created_at: 10,
+      json: JSON.stringify({
+        id: `ap_${id}`,
+        number: 1,
+        sessionId: "ses_child",
+        sessionTitle: "Worker",
+        agentId: "ag_1",
+        tool: "demo_read",
+        connector: "mcp",
+        operation: "read",
+        actionClass: "read_external",
+        destination: null,
+        summary: "Read item",
+        argsPreview: "{}",
+        taint: [],
+        lengths: ["once"],
+        groupId: "grp_1",
+        status,
+        createdAt: 10,
+        expiresAt: 100,
+        decidedAt: status === "pending" ? null : 20,
+      }),
+    });
+    const viewWith = (overlays: OverlayRow[]) =>
+      buildView({
+        sessionId: "ses_1",
+        origin: "user",
+        entries: [],
+        before: undefined,
+        live: undefined,
+        inbox: undefined,
+        runs: new Map(),
+        order: [],
+        queued: new Map(),
+        files: new Map(),
+        overlays,
+        newest: true,
+      });
+
+    expect(
+      viewWith([groupOverlay("a", "approved"), groupOverlay("b", "pending")]).items.map((i) => i.approval?.id),
+    ).toEqual(["ap_a", "ap_b"]);
+
+    expect(viewWith([groupOverlay("a", "approved"), groupOverlay("b", "denied")]).items).toEqual([]);
   });
 });
 

@@ -118,6 +118,10 @@ describe("approvals inside a script", () => {
     expect((await decide(server, approval!.id, { decision: "approve" })).status).toBe(200);
     await settled(server, worker.id);
     expect(effectTools(server)).toEqual(["demo_add_todo", "demo_send_message"]);
+    expect((await detail(server, parent)).messages.filter((m) => m.role === "approval")).toEqual([]);
+    expect((await detail(server, worker.id)).messages.find((m) => m.role === "approval")?.approval?.status).toBe(
+      "approved",
+    );
   });
 
   it("survives a restart while parked: approving afterwards runs the call once and the script finishes", async () => {

@@ -60,11 +60,12 @@ describe("approvals of spawned sessions", () => {
     const pAfter = await until(
       async () => {
         const d = await detail(server!, parent);
-        return d.messages.some((m) => m.approval?.status === "pending") ? undefined : d;
+        return d.messages.some((m) => m.role === "approval") ? undefined : d;
       },
       10_000,
       "the parent card to leave",
     );
+    expect(pAfter.messages.filter((m) => m.role === "approval")).toEqual([]);
     // The original child run reports its result to the parent once.
     await until(
       async () => (await detail(server!, parent)).messages.filter((m) => m.role === "report").length === 1,
