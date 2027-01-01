@@ -672,7 +672,7 @@ private fun Conversation(
         if (message != null) {
             val user = message.role == "user"
             val canSteerSession = state.session?.origin != "spawned" && state.session?.origin != "trigger"
-            val isSteering = message.steer || message.requestId in state.steeringRequests
+            val isSteering = message.status == "pending" && (message.steer || message.requestId in state.steeringRequests)
             val canSteer = user && canSteerSession && !message.isBrief && message.status == "pending" && !isSteering
             val retryTarget = if (user) message else items.filterIsInstance<TranscriptItem.Reply>().firstOrNull { it.message.id == id }?.retryOf
             val canRewrite = retryTarget?.editable == true && !state.busy
@@ -872,7 +872,7 @@ private fun TranscriptRow(
     when (item) {
         is TranscriptItem.User -> {
             val canSteerSession = state.session?.origin != "spawned" && state.session?.origin != "trigger"
-            val isSteering = item.message.steer || item.message.requestId in state.steeringRequests
+            val isSteering = item.message.status == "pending" && (item.message.steer || item.message.requestId in state.steeringRequests)
             val canSteer = canSteerSession && !item.message.isBrief && item.message.status == "pending" && !isSteering
             UserBubble(
                 modifier = modifier,

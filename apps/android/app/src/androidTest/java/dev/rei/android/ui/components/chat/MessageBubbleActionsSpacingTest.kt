@@ -188,6 +188,32 @@ class MessageBubbleActionsSpacingTest {
     }
 
     @Test
+    fun completedUserBubbleDoesNotShowSteeringEvenWhenFlagged() {
+        val message = Message(
+            id = "u:4",
+            role = "user",
+            text = "Already answered",
+            status = "complete",
+            steer = true,
+        )
+        compose.setContent {
+            ReiTheme {
+                Column(Modifier.width(360.dp)) {
+                    UserBubble(
+                        message = message,
+                        onLongPress = {},
+                        steering = true,
+                        actions = UserActions(onCopy = {}),
+                    )
+                }
+            }
+        }
+
+        compose.onNodeWithText(context.getString(R.string.chat_msg_steering)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.chat_msg_queued)).assertDoesNotExist()
+    }
+
+    @Test
     fun aSwipeToReplyOutlivesTheRedrawsOfAStreamingReply() {
         var words by mutableIntStateOf(1)
         val replies = mutableListOf<Int>()

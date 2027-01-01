@@ -72,6 +72,8 @@ describe("steering a running reply", () => {
         ["user", steer.body.runId],
         ["assistant", steer.body.runId],
       ]);
+      expect(d.messages[0]?.steer).toBeUndefined();
+      expect(d.messages[1]?.steer).toBe(true);
       expect(d.messages.at(-1)?.text).toContain("Echo: use pnpm instead");
       expect(d.messages.at(-1)?.status).toBe("complete");
       expect(d.session.status).toBe("idle");
@@ -79,6 +81,18 @@ describe("steering a running reply", () => {
     } finally {
       slow.release();
     }
+  });
+
+  it("does not mark normal messages sent while idle as steering under the default setting", async () => {
+    server = await startExecServer();
+    const s = server;
+    expect((await s.client.get("/api/settings/behavior")).body.settings.chat).toEqual({ whenBusy: "steer" });
+    const id = await chat(s);
+    await send(s, id, "first normal message");
+    await settled(s, id, 1);
+    await send(s, id, "second normal message");
+    const d = await settled(s, id, 2);
+    expect(d.messages.some((m) => m.steer)).toBe(false);
   });
 
   it("queues instead when the setting says queue, and a per-message whenBusy overrides the setting", async () => {
