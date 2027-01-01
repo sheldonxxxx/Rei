@@ -33,8 +33,16 @@ struct BuddySettingsView: View {
         } label: {
           GeneralLabel(
             "Summon shortcut",
-            help: "Opens or closes quick chat from any app. Use \(BuddyShortcut.toggleVisibility.label) to show or hide Buddy."
+            help: "Opens or closes quick chat from any app. \(BuddyShortcut.toggleVisibility.label) hides Buddy. While Buddy is hidden, both shortcuts are free for other apps; show it again here or in the Buddy menu."
           )
+        }
+        if !controller.refusedShortcuts.isEmpty {
+          Label(
+            "\(controller.refusedShortcuts.map(\.label).joined(separator: " and ")) could not be set, because another app uses it. Quit that app or choose another shortcut.",
+            systemImage: "exclamationmark.triangle"
+          )
+          .font(.callout)
+          .foregroundStyle(Ink.attentionText)
         }
       } header: {
         Text("Companion")
@@ -65,7 +73,7 @@ struct BuddySettingsView: View {
         ) {
           GeneralLabel(
             "Hide in fullscreen apps",
-            help: "Tucks Buddy away when the frontmost app fills the screen."
+            help: "Tucks Buddy away when the frontmost app fills the screen Buddy is on."
           )
         }
         .toggleStyle(.switch)

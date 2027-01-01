@@ -449,7 +449,7 @@ private struct ModelAudioTab: View {
     defer { busy = nil }
     do {
       let result = try await model.api.call(
-        "providers/\(connection.id.segment)/audio-input/check", method: "POST", body: ["model": .string(item)])
+        "providers/\(connection.id.segment)/audio-input/check", method: "POST", body: ["model": .string(item)], wait: .long)
       if let next = try? result["connection"].decoded(ProviderConnection.self) { replace(next) }
       notes[key] = result["ok"].flag
         ? (true, "Replied: “\(result["message"].text)” Audio input on.")

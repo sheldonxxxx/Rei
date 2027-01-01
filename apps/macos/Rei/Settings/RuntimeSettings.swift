@@ -37,6 +37,8 @@ struct RuntimeSettings: View {
             }
           }
           .formStyle(.grouped).scrollContentBackground(.hidden)
+          // The answer fills every field again, so nothing is typed meanwhile.
+          .disabled(phase == .saving)
         }
         Divider()
         HStack {
@@ -44,7 +46,7 @@ struct RuntimeSettings: View {
           SaveStatus(phase: phase)
           Spacer()
           if dirty { Text("Unsaved changes").font(.callout).foregroundStyle(Ink.support) }
-          Button("Revert") { if let baseline { apply(baseline) } }.disabled(!dirty)
+          Button("Revert") { if let baseline { apply(baseline) } }.disabled(!dirty || phase == .saving)
           Button("Save") { Task { await save(loaded) } }.buttonStyle(.borderedProminent)
             .keyboardShortcut("s").disabled(!dirty || phase == .saving)
         }
@@ -188,7 +190,7 @@ struct RuntimeSettings: View {
       async let behavior = model.api.call("settings/behavior", method: "PUT", body: .null)
       async let models = model.api.call(
         "settings/models", method: "PUT",
-        body: ["deadlines": ["firstEventMs": .number(120_000), "idleMs": .number(500_000), "totalMs": .number(600_000)]])
+        body: ["deadlines": .object(ModelDeadlineDefaults.milliseconds.mapValues { .number($0) })])
       take(
         RuntimeLoaded(context: try await context, behavior: try await behavior, deadlines: try await models["deadlines"]))
       phase = .saved
@@ -255,7 +257,7 @@ private struct RuntimeSection {
     let d: (String, String) -> String = { group, key in
       defaults[group][key] == .null ? "none" : whole(defaults[group][key])
     }
-    let timeoutDefaults: [String: Double] = ["firstEventMs": 120_000, "idleMs": 500_000, "totalMs": 600_000]
+    let timeoutDefaults = ModelDeadlineDefaults.milliseconds
     return [
       RuntimeSection(
         tab: "context", title: "Automatic summaries",

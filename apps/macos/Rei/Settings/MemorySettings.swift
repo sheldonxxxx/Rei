@@ -219,7 +219,7 @@ private struct MemorySearchIndex: View {
         meaning = value.enabled
       } catch { setupError = model.generalMessage(error) }
     }
-    .task(id: poll) { await loadIndex(repeating: true) }
+    .task(id: poll) { await loadIndex() }
     .alert("Rebuild the search index?", isPresented: $confirming) {
       Button("Cancel", role: .cancel) {}
       Button("Rebuild") { rebuild() }
@@ -283,13 +283,14 @@ private struct MemorySearchIndex: View {
     }
   }
 
-  private func loadIndex(repeating: Bool) async {
+  /// Reads the index, and again every few seconds while it is being built.
+  private func loadIndex() async {
     repeat {
       do {
         index = try await model.api.call("memory/index")["index"].decoded(APIModels.IndexStatus.self)
         indexError = nil
       } catch { indexError = model.generalMessage(error) }
-      guard repeating, index?.state == "indexing" else { return }
+      guard index?.state == "indexing" else { return }
       do { try await Task.sleep(for: .seconds(3)) } catch { return }
     } while !Task.isCancelled
   }
@@ -318,7 +319,7 @@ private struct MemorySearchIndex: View {
         setup = value
         meaning = value.enabled
         setupSaved = true
-        await loadIndex(repeating: false)
+        poll += 1
       } catch { setupError = model.generalMessage(error) }
     }
   }

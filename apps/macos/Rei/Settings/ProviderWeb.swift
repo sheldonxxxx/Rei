@@ -68,6 +68,8 @@ struct ProviderSearchTab: View {
         Section { ProgressView("Loading search providers…").frame(maxWidth: .infinity, minHeight: 80) }
       }
     }
+    // The answer to a save fills the fields again, so nothing is typed meanwhile.
+    .disabled(busy)
     .task(id: attempt) { await load() }
   }
 
@@ -255,6 +257,8 @@ struct ProviderFetchTab: View {
         Section { ProgressView("Loading web fetch providers…").frame(maxWidth: .infinity, minHeight: 80) }
       }
     }
+    // The answer to a save fills the fields again, so nothing is typed meanwhile.
+    .disabled(busy)
     .task(id: attempt) { await load() }
   }
 

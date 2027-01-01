@@ -3,14 +3,25 @@ import SwiftUI
 // Approval and takeover cards, drawn from structured fields only (never model text as Markdown), as in Rei web's
 // ApprovalCard, ApprovalGroupCard, ApprovalPreview and TakeoverCard.
 
+/// How a card shown outside the main window (Buddy's) opens a chat. Without one, the chat is selected in the window the
+/// card is in.
+struct OpenChatAction: Sendable {
+  let open: @MainActor @Sendable (String) -> Void
+}
+
+extension EnvironmentValues {
+  @Entry var openChat: OpenChatAction? = nil
+}
+
 /// Opens another chat from a card that belongs to a different session (the parent-chat mirror, the Approvals area).
 struct ChatLink: View {
   let model: Workspace
   let id: String
   let title: String
+  @Environment(\.openChat) private var openChat
   var body: some View {
     Button {
-      model.openChat(id)
+      if let openChat { openChat.open(id) } else { model.openChat(id) }
     } label: {
       Text(title.isEmpty ? "Open chat" : title).underline()
     }.buttonStyle(.plain).foregroundStyle(Ink.accent).help("Open this chat")

@@ -24,6 +24,8 @@ private struct ProviderCodexImages: View {
   @State private var status: Value?
   @State private var busy = false
   @State private var error: String?
+  /// What the last look at the status said. The next look that works clears it.
+  @State private var statusError: String?
   @State private var signingOut = false
   @State private var attempt = 0
 
@@ -56,11 +58,11 @@ private struct ProviderCodexImages: View {
           Text("Your ChatGPT account must allow device-code sign-in (ChatGPT → Settings → Security).")
             .font(.callout).foregroundStyle(Ink.support)
         }
-      } else if error == nil {
+      } else if problem == nil {
         ProgressView("Loading Codex Images…").frame(maxWidth: .infinity, minHeight: 60)
       }
-      InlineError(message: error)
-      if status == nil, error != nil { Button("Try Again") { attempt += 1 } }
+      InlineError(message: problem)
+      if status == nil, problem != nil { Button("Try Again") { attempt += 1 } }
     } header: {
       VStack(alignment: .leading, spacing: 2) {
         Text("OpenAI").font(.headline).foregroundStyle(Ink.primary)
@@ -81,7 +83,7 @@ private struct ProviderCodexImages: View {
       get: { status?["pending"].flag == true && !(status?["userCode"].text ?? "").isEmpty }, set: { _ in })
     ) {
       ProviderDeviceCodeSheet(
-        code: status?["userCode"].text ?? "", page: status?["verificationUrl"].text ?? "", busy: busy, error: error
+        code: status?["userCode"].text ?? "", page: status?["verificationUrl"].text ?? "", busy: busy, error: problem
       ) {
         Task { await run { try await model.api.call("providers/codex-images/signin", method: "DELETE") } }
       }
@@ -95,6 +97,8 @@ private struct ProviderCodexImages: View {
       Task { await run { try await model.api.call("providers/codex-images/credential", method: "DELETE") } }
     }
   }
+
+  private var problem: String? { error ?? statusError }
 
   private func start() async throws {
     try await model.api.call("providers/codex-images/signin", method: "POST", body: [:])
@@ -114,10 +118,11 @@ private struct ProviderCodexImages: View {
     do {
       let next = try await model.api.call("providers/codex-images")
       status = next
-      if !next["error"].text.isEmpty { error = next["error"].text }
+      statusError = next["error"].text.isEmpty ? nil : next["error"].text
     } catch {
+      if Task.isCancelled { return }
       if case ClientError.expired = error { model.report(error) }
-      self.error = error.localizedDescription
+      statusError = error.localizedDescription
     }
   }
 }
@@ -248,7 +253,7 @@ private struct ProviderGeminiImages: View {
     defer { checking = nil }
     do {
       let result = try await model.api.call(
-        "providers/\(row.id.segment)/image-check", method: "POST", body: ["model": .string(image)])
+        "providers/\(row.id.segment)/image-check", method: "POST", body: ["model": .string(image)], wait: .long)
       let picture = Data(base64Encoded: result["image"].text).flatMap(NSImage.init(data:))
       results[key] = (result["ok"].flag, result["message"].text, picture)
     } catch {
@@ -316,6 +321,7 @@ private struct ProviderImageModels: View {
       Text("A transparent background makes a PNG. Quality is automatic and one image is made, unless the agent asks.")
         .foregroundStyle(Ink.support)
     }
+    .disabled(phase == .saving)
     .task(id: attempt) {
       loadError = nil
       do { apply(try await model.api.call("settings/images")) } catch { loadError = error.localizedDescription }

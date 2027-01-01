@@ -83,14 +83,21 @@ struct SSELineSplitter: Sendable {
 struct API: Sendable {
   let origin: URL
   private let token: String?
-  private static let session: URLSession = {
+  private static let session = makeSession(timeout: 32)
+  /// For the calls that send nothing until a model has done its work. The server itself gives up first.
+  private static let patientSession = makeSession(timeout: 340)
+
+  /// How long a call may stay silent.
+  enum Wait: Sendable { case normal, long }
+
+  private static func makeSession(timeout: TimeInterval) -> URLSession {
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
     config.urlCredentialStorage = nil
     config.urlCache = nil
-    config.timeoutIntervalForRequest = 32
+    config.timeoutIntervalForRequest = timeout
     return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
-  }()
+  }
 
   init(_ address: String, token: String? = nil) throws {
     guard let parts = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -104,8 +111,19 @@ struct API: Sendable {
     self.token = token
   }
 
+  /// Where `path` is on the server. Names in it are escaped already (`String.segment`); they are not escaped again.
+  func url(_ path: String) -> URL {
+    var allowed = CharacterSet.urlPathAllowed
+    allowed.insert("%")
+    let escaped = (path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path)
+      .replacingOccurrences(of: "%(?![0-9A-Fa-f]{2})", with: "%25", options: .regularExpression)
+    var parts = URLComponents(url: origin, resolvingAgainstBaseURL: false)
+    parts?.percentEncodedPath = "/api/" + escaped
+    return parts?.url ?? origin.appending(path: "api/" + path)
+  }
+
   private func request(_ path: String, before: String? = nil) -> URLRequest {
-    var url = origin.appending(path: "api/" + path)
+    var url = self.url(path)
     if let before { url.append(queryItems: [.init(name: "before", value: before)]) }
     var request = URLRequest(url: url)
     request.setValue("macos/\(APIModels.protocolVersion)", forHTTPHeaderField: "x-rei-client")
@@ -228,7 +246,7 @@ extension API {
   @discardableResult
   func call(
     _ path: String, method: String = "GET", body: Value? = nil,
-    query: [String: String] = [:], file: URL? = nil
+    query: [String: String] = [:], file: URL? = nil, wait: Wait = .normal
   ) async throws -> Value {
     var req = request(path)
     req.url?.append(queryItems: query.map { URLQueryItem(name: $0.key, value: $0.value) })
@@ -267,7 +285,7 @@ extension API {
         req.httpBody = try JSONEncoder().encode(body)
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
       }
-      (data, response) = try await Self.session.data(for: req)
+      (data, response) = try await (wait == .long ? Self.patientSession : Self.session).data(for: req)
     }
     try check(response, data: data)
     return data.isEmpty ? .null : try JSONDecoder().decode(Value.self, from: data)

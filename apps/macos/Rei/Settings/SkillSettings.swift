@@ -257,8 +257,7 @@ private struct SkillDetail: View {
   @State private var actionError: String?
   @State private var notice: String?
   @State private var busy = false
-  @State private var editing = false
-  @State private var text = ""
+  @State private var edit: SkillEdit?
   @State private var deleting: String?
   @State private var agents: [String]?
   @State private var agentsLoaded = false
@@ -270,7 +269,7 @@ private struct SkillDetail: View {
     CapabilityDetailPage(back: "Skills", title: skill?.name ?? "Skill", subtitle: skill?.description,
                          onBack: { open(nil) }) {
       if let skill {
-        if current && !editing && !skill.isBuiltIn {
+        if current && edit == nil && !skill.isBuiltIn {
           Button("Edit", systemImage: "pencil") { startEditing() }
         }
         IconButton("Export…", systemImage: "square.and.arrow.up") { Task { await export(skill, version, current) } }
@@ -301,6 +300,9 @@ private struct SkillDetail: View {
               Spacer()
               Button("Back to Current") { viewing = nil }
             }
+            if edit != nil {
+              Text("Your edit is kept. Go back to the current version to go on with it.").foregroundStyle(Ink.support)
+            }
           }
           if let notice { CapabilityNotice(text: notice) }
           InlineError(message: actionError)
@@ -323,16 +325,17 @@ private struct SkillDetail: View {
   @ViewBuilder private func skillMd(_ data: Value, version: Int) -> some View {
     let content = data["files"].list.first { $0["path"].text == "SKILL.md" }?["content"].text
     Section {
-      if editing {
-        TextEditor(text: $text).font(.system(.callout, design: .monospaced)).frame(minHeight: 280)
+      if let edit, viewing == nil {
+        TextEditor(text: Binding(get: { self.edit?.text ?? "" }, set: { self.edit?.text = $0 }))
+          .font(.system(.callout, design: .monospaced)).frame(minHeight: 280)
           .scrollContentBackground(.hidden).disabled(busy)
         HStack {
           Text("The name can’t change here. Saving makes a new version; the old one stays in the list.")
             .font(.caption).foregroundStyle(Ink.support)
           Spacer()
-          Button("Cancel") { editing = false }.disabled(busy)
+          Button("Cancel") { self.edit = nil }.disabled(busy)
           Button(busy ? "Saving…" : "Save") { Task { await saveEdit() } }
-            .buttonStyle(.borderedProminent).disabled(busy || text == content)
+            .buttonStyle(.borderedProminent).disabled(busy || !edit.changed)
         }
       } else if let content {
         let parts = CapabilitySkillMarkdown.split(content)
@@ -428,7 +431,7 @@ private struct SkillDetail: View {
                   notice = "Restored version \(v.version) as a new version."
                 }
               }
-            }.disabled(busy).accessibilityLabel("Restore version \(v.version)")
+            }.disabled(busy || edit != nil).accessibilityLabel("Restore version \(v.version)")
           }
         }
       }
@@ -436,8 +439,7 @@ private struct SkillDetail: View {
   }
 
   private func startEditing() {
-    text = data?["files"].list.first { $0["path"].text == "SKILL.md" }?["content"].text ?? ""
-    editing = true
+    edit = SkillEdit(files: data?["files"].list ?? [])
   }
 
   private func load() async {
@@ -466,17 +468,10 @@ private struct SkillDetail: View {
   }
 
   private func saveEdit() async {
-    guard let data else { return }
-    let files: [Value] = data["files"].list.map { file in
-      guard file["path"].text == "SKILL.md" else { return file }
-      var next = file
-      next["encoding"] = "text"
-      next["content"] = .string(text)
-      return next
-    }
+    guard let edit else { return }
     await act {
-      try await model.api.call("skills/\(id.segment)", method: "PATCH", body: ["files": .array(files)])
-      editing = false
+      try await model.api.call("skills/\(id.segment)", method: "PATCH", body: ["files": .array(edit.result)])
+      self.edit = nil
       notice = "Saved as a new version."
     }
   }

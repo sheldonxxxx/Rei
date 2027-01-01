@@ -28,35 +28,45 @@ struct BuddyCardView: View {
   private var expanded: Bool { controller.isCardExpanded }
 
   private var triageApprovals: [Approval] { model.pendingApprovals }
-  private var triageTakeovers: [Value] {
-    model.chats.compactMap { chat in
-      let takeover = chat.browser?["takeover"]
-      guard let takeover, takeover != .null, takeover["status"] == "pending", takeover["requestedBy"] == "agent" else {
-        return nil
-      }
-      var copy = takeover
-      if copy["sessionId"] == .null || copy["sessionId"].text.isEmpty {
-        copy["sessionId"] = .string(chat.id)
-      }
-      return copy
-    }
+  private var triageTakeovers: [BuddyTakeover] {
+    model.chats.compactMap { BuddyTakeover(sessionID: $0.id, title: $0.name, browser: $0.browser) }
   }
+  private var waiting: Bool { !triageApprovals.isEmpty || !triageTakeovers.isEmpty }
+  private var limits: (requests: CGFloat, conversation: CGFloat) {
+    BuddyCardSize.limits(screenHeight: controller.cardScreenHeight, expanded: expanded, waiting: waiting)
+  }
+  private var unsent: [BuddyMessage] { controller.outbox.unsent(in: sessionID) }
 
   var body: some View {
+    card
+      .fixedSize(horizontal: false, vertical: true)
+      .background {
+        GeometryReader { space in
+          Color.clear.onChange(of: space.size.height, initial: true) { _, height in
+            controller.cardContentChanged(height: height)
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+      .environment(\.openChat, OpenChatAction { BuddyController.shared.openInRei($0) })
+  }
+
+  private var card: some View {
     VStack(spacing: 0) {
       header
       Divider()
-      if !triageApprovals.isEmpty || !triageTakeovers.isEmpty {
+      if waiting {
         ScrollView {
           triageSection
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
         }
-        .frame(maxHeight: 280)
+        .frame(maxHeight: limits.requests)
         .fixedSize(horizontal: false, vertical: true)
         Divider()
       }
       conversationBody
+      ForEach(unsent) { unsentRow($0) }
       if let err = sendError ?? captureError ?? controller.uploadError {
         HStack(spacing: 8) {
           Text(err).font(.caption).foregroundStyle(Ink.error).lineLimit(2)
@@ -74,7 +84,7 @@ struct BuddyCardView: View {
       Divider()
       composer
     }
-    .frame(width: expanded ? 560 : 368)
+    .frame(width: BuddyCardSize.width(expanded: expanded))
     .foregroundStyle(Ink.primary)
     .tint(Ink.accent)
     .background(Ink.card, in: RoundedRectangle(cornerRadius: 22))
@@ -119,10 +129,7 @@ struct BuddyCardView: View {
       }
       Spacer(minLength: 4)
       if let sessionID {
-        IconButton("Open in Rei", systemImage: "arrow.up.forward.square") {
-          controller.closeCard(restoreFocus: false)
-          AppModel.shared.openChatInMainWindow(sessionID)
-        }
+        IconButton("Open in Rei", systemImage: "arrow.up.forward.square") { controller.openInRei(sessionID) }
       }
       IconButton(
         expanded ? "Collapse Conversation" : "Expand Conversation",
@@ -176,7 +183,7 @@ struct BuddyCardView: View {
   // MARK: Conversation & Triage
 
   private var conversationBody: some View {
-    let maxBodyHeight: CGFloat = expanded ? 390 : (triageApprovals.isEmpty && triageTakeovers.isEmpty ? 220 : 120)
+    let height = limits.conversation
     return ScrollViewReader { proxy in
       Scroller {
         VStack(alignment: .leading, spacing: 10) {
@@ -203,8 +210,8 @@ struct BuddyCardView: View {
         }
       }
       .defaultScrollAnchor(.bottom)
-      .frame(height: expanded ? 340 : nil)
-      .frame(maxHeight: maxBodyHeight)
+      .frame(height: expanded ? height : nil)
+      .frame(maxHeight: height)
       .fixedSize(horizontal: false, vertical: !expanded)
       .onAppear { proxy.scrollTo("buddy-end", anchor: .bottom) }
       .onChange(of: sessionID) {
@@ -246,16 +253,21 @@ struct BuddyCardView: View {
             }
           }
         }
-        ForEach(triageTakeovers.indices, id: \.self) { index in
-          let takeover = triageTakeovers[index]
-          let targetSession = takeover["sessionId"].text
-          TakeoverCard(
-            takeover: takeover,
-            model: model,
-            chatID: sessionID,
-            takeOver: { openTakeover(sessionID: targetSession, takeOver: true) },
-            openBrowser: { openTakeover(sessionID: targetSession, takeOver: false) }
-          )
+        ForEach(triageTakeovers) { takeover in
+          let chat = takeover.sessionID
+          VStack(alignment: .leading, spacing: 4) {
+            if chat != sessionID {
+              ChatLink(model: model, id: chat, title: takeover.title).font(.caption)
+            }
+            // Its own chat, so it can be answered here whatever chat the card shows.
+            TakeoverCard(
+              takeover: takeover.request,
+              model: model,
+              chatID: chat,
+              takeOver: { openTakeover(sessionID: chat, takeOver: true) },
+              openBrowser: { openTakeover(sessionID: chat, takeOver: false) }
+            )
+          }
         }
       }
       .padding(8)
@@ -285,8 +297,7 @@ struct BuddyCardView: View {
     let room = ChatRoom.open(sessionID)
     if takeOver { room.takeoverSignal += 1 }
     room.browserOpen = true
-    controller.closeCard(restoreFocus: false)
-    AppModel.shared.openChatInMainWindow(sessionID)
+    controller.openInRei(sessionID)
   }
 
   @ViewBuilder
@@ -305,7 +316,7 @@ struct BuddyCardView: View {
       }
     } else if latest?.status == "streaming" || running {
       ChatThinking()
-    } else if triageApprovals.isEmpty && triageTakeovers.isEmpty {
+    } else if !waiting {
       Text("Ask \(name) anything, or drop a file or screenshot here.")
         .font(.callout)
         .foregroundStyle(Ink.support)
@@ -388,6 +399,27 @@ struct BuddyCardView: View {
   }
 
   // MARK: Composer
+
+  /// A message that did not get through. What was typed since stays in the message box.
+  private func unsentRow(_ message: BuddyMessage) -> some View {
+    VStack(alignment: .leading, spacing: 3) {
+      Text(message.text.isEmpty ? message.files.map(\.name).joined(separator: ", ") : message.text)
+        .font(.callout).lineLimit(1)
+      HStack(spacing: 10) {
+        Text(message.error).font(.caption).foregroundStyle(Ink.error).lineLimit(2)
+        Spacer(minLength: 4)
+        Button("Edit") { controller.editUnsent(message.id, replyTo: &replyTo) }
+        Button("Retry") {
+          if let again = controller.outbox.take(message.id) { send(again) }
+        }
+      }
+      .buttonStyle(.link).font(.caption)
+      .disabled(sending)
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.horizontal, 12)
+    .padding(.bottom, 6)
+  }
 
   private var composer: some View {
     VStack(spacing: 6) {
@@ -553,6 +585,8 @@ struct BuddyCardView: View {
     panel.allowsMultipleSelection = true
     panel.canChooseDirectories = false
     panel.canChooseFiles = true
+    controller.pauseOutsideClicks()
+    defer { controller.resumeOutsideClicks() }
     guard panel.runModal() == .OK else { return }
     let urls = panel.urls
     Task { await controller.uploadAttachments(urls) }
@@ -562,32 +596,31 @@ struct BuddyCardView: View {
     let text = controller.stagedDraft.trimmingCharacters(in: .whitespacesAndNewlines)
     let files = controller.stagedAttachments
     guard (!text.isEmpty || !files.isEmpty), !sending, !controller.uploadingAttachments else { return }
-    let ref = replyTo
+    guard let sessionID else {
+      sendError = "No active chat selected."
+      return
+    }
+    let message = controller.outbox.compose(text, files: files, replyTo: replyTo, in: sessionID)
     controller.stagedDraft = ""
     controller.stagedAttachments = []
     replyTo = nil
+    send(message)
+  }
+
+  private func send(_ message: BuddyMessage) {
+    guard !sending else { return }
     sendError = nil
     sending = true
     Task {
       defer { sending = false }
-      guard let session = sessionID else {
-        sendError = "No active chat selected."
-        controller.stagedDraft = text
-        controller.stagedAttachments = files
-        return
-      }
-      var body: Value = ["text": .string(text), "requestId": .string(UUID().uuidString)]
-      if !files.isEmpty {
-        body["files"] = .array(files.map { ["fileId": $0.fileId, "versionId": $0.versionId] })
-      }
-      if let ref { body["replyTo"] = .string(ref.messageId) }
       do {
-        try await model.api.call("sessions/\(session.segment)/messages", method: "POST", body: body)
+        try await model.api.call(
+          "sessions/\(message.sessionID.segment)/messages", method: "POST", body: message.body)
         controller.markActivity()
       } catch {
-        sendError = "Not sent. \(error.localizedDescription)"
-        controller.stagedDraft = text
-        controller.stagedAttachments = files
+        // Signed out meanwhile: the message does not go to the next account.
+        guard controller.workspace === model else { return }
+        controller.outbox.failed(message, error: "Not sent. \(error.localizedDescription)")
       }
     }
   }

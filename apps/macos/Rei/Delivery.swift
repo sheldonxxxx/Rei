@@ -13,6 +13,7 @@ final class Delivery: NSObject, NSApplicationDelegate {
     UNUserNotificationCenter.current().delegate = Alerts.shared
     OutsideClick.install()
     NSApp.servicesProvider = BuddyServicesProvider.shared
+    BuddyFiles.clear()
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
