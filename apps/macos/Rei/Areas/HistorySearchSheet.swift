@@ -51,7 +51,7 @@ struct HistorySearchSheet: View {
       TextField("Search your history", text: $search.query)
         .textFieldStyle(.plain).font(.title3).focused($focused)
         .accessibilityLabel("Search your history")
-        .onSubmit { open(at: highlight) }
+        .onSubmit { submit() }
         .onKeyPress(.downArrow) {
           highlight = min(highlight + 1, max(rows.count - 1, 0))
           return .handled
@@ -131,6 +131,21 @@ struct HistorySearchSheet: View {
       .padding(.horizontal, 12).padding(.vertical, 8).contentShape(Rectangle())
       .background(highlighted ? Ink.selected : .clear, in: RoundedRectangle(cornerRadius: 10))
     }.buttonStyle(.plain)
+  }
+
+  /// Return: opens the highlighted row. While the results are still those of an earlier search it waits for the new
+  /// ones, unless a chat the title search already found is highlighted.
+  private func submit() {
+    guard search.stale, highlight >= chats.count else {
+      open(at: highlight)
+      return
+    }
+    Task {
+      let typed = search.trimmed
+      await search.finish()
+      guard typed == search.trimmed, !search.stale else { return }
+      open(at: highlight)
+    }
   }
 
   private func open(at index: Int) {

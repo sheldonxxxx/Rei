@@ -17,11 +17,15 @@ struct ContentView: View {
         ChatWindow(model: workspace)
         .id(workspace.id)
         .transition(.opacity)
-        .onChange(of: workspace.expired) {
+        .onChange(of: workspace.expired, initial: true) {
           if workspace.expired { disconnect(ClientError.expired.localizedDescription) }
         }
       } else if restoring {
-        Launching().transition(.opacity)
+        Launching(error: error, busy: busy) {
+          Task { await connect(server) }
+        } signIn: {
+          restoring = false
+        }.transition(.opacity)
       } else {
         SignIn(address: server, error: error, busy: busy) { address, password, code, method in
           Task { await connect(address, password: password, code: code, method: method) }
@@ -41,15 +45,27 @@ struct ContentView: View {
     }
     .task {
       UNUserNotificationCenter.current().delegate = Alerts.shared
-      if !server.isEmpty { await connect(server) }
+      // A window opened again shows the workspace that is still there, with its drafts and its open chat.
+      if app.workspace == nil { await restore() }
       restoring = false
+    }
+  }
+
+  /// Opens the saved sign-in, and keeps trying while the server can't be reached: the sign-in is still good.
+  private func restore() async {
+    var backoff = Backoff(most: 30)
+    while !Task.isCancelled, restoring, app.workspace == nil, !server.isEmpty {
+      if !busy { await connect(server) }
+      guard restoring, app.workspace == nil, !server.isEmpty else { return }
+      try? await Task.sleep(for: .seconds(backoff.wait()))
     }
   }
 
   private func connect(_ address: String, password: String? = nil, code: String = "", method: String = "login") async {
     guard !busy else { return }
     busy = true
-    error = nil
+    // The start screen keeps saying what is wrong until a try works.
+    if !restoring { error = nil }
     defer { busy = false }
     do {
       let client = try API(address)
@@ -90,6 +106,7 @@ struct ContentView: View {
       async let directory = api.directory()
       async let chats = api.chats()
       app.workspace = try await Workspace(api: api, directory: directory, chats: chats)
+      error = nil
       await LinkHelper.shared.signedIn(key)
     } catch ClientError.expired {
       disconnect(ClientError.expired.localizedDescription)
@@ -111,17 +128,39 @@ struct ContentView: View {
 
 }
 
-/// The window while a saved sign-in is restored: the app's canvas, and a spinner only if it takes a while.
+/// The window while a saved sign-in is restored: the app's canvas, a spinner only if it takes a while, and what is
+/// wrong when the server can't be reached.
 private struct Launching: View {
+  let error: String?
+  let busy: Bool
+  let retry: () -> Void
+  let signIn: () -> Void
   @State private var slow = false
+
   var body: some View {
-    ProgressView().controlSize(.small).opacity(slow ? 1 : 0)
-      .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .task {
-        try? await Task.sleep(for: .milliseconds(700))
-        withAnimation(.easeIn(duration: 0.2)) { slow = true }
+    Group {
+      if let error {
+        VStack(spacing: 12) {
+          Text("Can’t connect to your Rei server").font(.title2.bold())
+          Text(error).foregroundStyle(Ink.support).multilineTextAlignment(.center).textSelection(.enabled)
+          Text("You’re still signed in. Rei keeps trying.").foregroundStyle(Ink.support)
+          HStack {
+            Button("Sign In Again…", action: signIn)
+            Button(busy ? "Connecting…" : "Try Again", action: retry)
+              .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(busy)
+          }
+        }
+        .frame(maxWidth: 420).padding(24)
+      } else {
+        ProgressView().controlSize(.small).opacity(slow ? 1 : 0)
+          .accessibilityLabel("Connecting to Rei")
       }
-      .accessibilityLabel("Connecting to Rei")
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .task {
+      try? await Task.sleep(for: .milliseconds(700))
+      withAnimation(.easeIn(duration: 0.2)) { slow = true }
+    }
   }
 }
 

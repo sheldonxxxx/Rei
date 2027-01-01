@@ -17,12 +17,23 @@ final class HistorySearchModel {
   private(set) var result: (query: String, hits: [Value])?
   private var pending: Task<Void, Never>?
   private var latest = 0
+  /// The search the results are from.
+  private var shown = 0
 
   init(model: Workspace, query: String = "", limit: Int = 20) {
     self.model = model
     self.limit = limit
     self.query = query
     if !trimmed.isEmpty { schedule(delay: 0) }
+  }
+
+  /// The results shown are for another search than what is typed and picked now.
+  var stale: Bool { !trimmed.isEmpty && (result?.query != trimmed || shown != latest) }
+
+  /// Searches for what is typed now, at once, and waits for the answer.
+  func finish() async {
+    runNow()
+    await pending?.value
   }
 
   var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -64,6 +75,7 @@ final class HistorySearchModel {
       let response = try await model.api.call("history/search", query: params)
       guard mine == latest else { return }
       result = (q, response["hits"].list)
+      shown = mine
     } catch {
       guard mine == latest, !Task.isCancelled else { return }
       if case ClientError.expired = error { model.expired = true }

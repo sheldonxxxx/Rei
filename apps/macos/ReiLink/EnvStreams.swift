@@ -158,13 +158,20 @@ final class EnvStreams {
     guard lending, settings.foldersEnabled else {
       throw LinkCallError(code: "unavailable", message: "This Mac does not lend folders now.")
     }
-    if let changed = settings.folders.first(where: { $0.valid && $0.pathChanged() }) {
-      throw LinkCallError(
-        code: "refused",
-        message:
-          "The folder \"\(changed.name)\" now points to a different location than when it was added. Remove and re-add it in Settings → This Mac → Folders.")
+    // A folder that now points elsewhere is not lent: it is left out of the offer and of the sandbox's rules. The
+    // others go on.
+    let moved = settings.folders.first { $0.valid && $0.pathChanged() }
+    if let moved {
+      if statuses[moved.key]?.readable != false { probeFolders(settings.folders) }
+      onChange?()
     }
     guard !lendableFolders.isEmpty else {
+      if let moved {
+        throw LinkCallError(
+          code: "refused",
+          message:
+            "The folder \"\(moved.name)\" now points to a different location than when it was added. Remove and re-add it in Settings → This Mac → Folders.")
+      }
       throw LinkCallError(code: "unavailable", message: "This Mac does not lend folders now.")
     }
     let binary = Self.binaryPath()

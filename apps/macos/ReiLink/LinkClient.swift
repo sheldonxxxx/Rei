@@ -259,8 +259,24 @@ final class LinkClient {
   private var generation = 0
   private var fileQueue: Task<Void, Never> = Task {}
   private let path = NWPathMonitor()
+  /// True while a connection is being taken down: what its streams do as they end must not start another.
+  private var disconnecting = false
+  /// The sign-in the server refused. It is not tried again until it changes, or lending goes off and on.
+  private var refused: (server: String, token: String)?
+  private var pings: Task<Void, Never>?
+  /// Waits for the pong to the last ping; nil when none is awaited.
+  private var pongLimit: Task<Void, Never>?
+  private let pingEvery: Duration
+  private let pongWithin: Duration
+  /// The shorter wait after the Mac wakes or its network changes, when a dead connection is likely.
+  private let quickPongWithin: Duration
 
-  init() {
+  /// The server gives up on a Mac that has not answered for 60 seconds; this side does the same.
+  init(pingEvery: Duration = .seconds(25), pongWithin: Duration = .seconds(35), quickPongWithin: Duration = .seconds(10))
+  {
+    self.pingEvery = pingEvery
+    self.pongWithin = pongWithin
+    self.quickPongWithin = quickPongWithin
     let config = URLSessionConfiguration.ephemeral
     config.httpCookieStorage = nil
     config.urlCredentialStorage = nil
@@ -353,12 +369,16 @@ final class LinkClient {
     }
   }
 
-  /// Opens, updates or closes the link. `target` nil closes it; a new server or token reconnects.
+  /// Opens, updates or closes the link. `target` nil closes it; a new server or token reconnects. A retry that is
+  /// already waiting keeps its time.
   func set(target: (server: String, token: String)?, offers: LinkWire.Offers) {
-    let changedTarget = target?.server != self.target?.server || target?.token != self.target?.token
-    self.target = target
     let changedOffers = offers != self.offers
     self.offers = offers
+    if disconnecting { return }
+    if let target, let refused, refused == target { return }
+    refused = nil
+    let changedTarget = target?.server != self.target?.server || target?.token != self.target?.token
+    self.target = target
     guard target != nil else {
       disconnect()
       state = .off
@@ -366,7 +386,7 @@ final class LinkClient {
       changed()
       return
     }
-    if changedTarget || socket == nil {
+    if changedTarget || (socket == nil && retry == nil) {
       attempt = 0
       connect()
     } else if changedOffers && state == .lending {
@@ -402,6 +422,45 @@ final class LinkClient {
     let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
     send(LinkWire.hello(version: version, offers: offers))
     Task { [weak self] in await self?.receive(socket, generation: current) }
+    let every = pingEvery
+    let within = pongWithin
+    pings = Task { [weak self] in
+      while true {
+        do { try await Task.sleep(for: every) } catch { return }
+        guard let self, current == self.generation else { return }
+        self.ping(within: within)
+      }
+    }
+  }
+
+  /// Asks the server for a sign of life. With none in time the connection is dead, though nothing said so: a router or
+  /// VPN dropped it, or the server's machine lost power.
+  private func ping(within limit: Duration) {
+    guard let socket, pongLimit == nil else { return }
+    let current = generation
+    pongLimit = Task { [weak self] in
+      do { try await Task.sleep(for: limit) } catch { return }
+      guard let self, current == self.generation else { return }
+      self.closed(.other, message: "The server stopped answering.")
+    }
+    socket.sendPing { [weak self] error in
+      guard error == nil else { return }
+      Task { @MainActor in self?.ponged(current) }
+    }
+  }
+
+  private func ponged(_ generation: Int) {
+    guard generation == self.generation else { return }
+    pongLimit?.cancel()
+    pongLimit = nil
+  }
+
+  /// The Mac woke up or its network changed: find out soon whether the connection still works.
+  func checkConnection() {
+    guard state == .lending, socket != nil else { return }
+    pongLimit?.cancel()
+    pongLimit = nil
+    ping(within: quickPongWithin)
   }
 
   private func receive(_ socket: URLSessionWebSocketTask, generation: Int) async {
@@ -415,7 +474,8 @@ final class LinkClient {
       } catch {
         guard generation == self.generation else { return }
         let reason = socket.closeReason.map { String(decoding: $0, as: UTF8.self) } ?? ""
-        closed(LinkWire.Closed(code: socket.closeCode.rawValue, reason: reason), error: error)
+        closed(
+          LinkWire.Closed(code: socket.closeCode.rawValue, reason: reason), message: (error as NSError).localizedDescription)
         return
       }
     }
@@ -479,16 +539,17 @@ final class LinkClient {
     }
   }
 
-  private func closed(_ closed: LinkWire.Closed, error: Error) {
+  private func closed(_ closed: LinkWire.Closed, message: String) {
     disconnect()
     switch closed {
     case .denied, .revoked:
+      refused = target
       signInAgain(closed == .revoked ? "This Mac was signed out on the server." : "The server refused this Mac's sign-in.")
     case .replaced:
       problem = "Another copy of Rei Link took over this Mac's link."
       scheduleRetry(after: 60)
     case .other:
-      problem = (error as NSError).localizedDescription
+      problem = message
       // 1 s, 2 s, 4 s … 60 s; a welcome resets it.
       scheduleRetry(after: min(60, pow(2, Double(attempt))))
       attempt += 1
@@ -507,16 +568,26 @@ final class LinkClient {
   }
 
   private func networkChanged() {
+    if socket != nil {
+      checkConnection()
+      return
+    }
     // The network came back: try now instead of waiting out the backoff.
-    guard target != nil, socket == nil, retry != nil else { return }
+    guard target != nil, retry != nil else { return }
     retry?.cancel()
     retry = nil
     connect()
   }
 
   private func disconnect() {
+    disconnecting = true
+    defer { disconnecting = false }
     retry?.cancel()
     retry = nil
+    pings?.cancel()
+    pings = nil
+    pongLimit?.cancel()
+    pongLimit = nil
     generation += 1
     fileQueue = Task {}
     socket?.cancel(with: .normalClosure, reason: nil)

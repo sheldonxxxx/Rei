@@ -16,21 +16,36 @@ final class BrowserSession {
   var choices = Set<String>()
   var closed = false
   var changing = false
+  /// A live view worked since the last try, so the next one comes soon.
+  private var live = false
 
   init(api: API, id: String) {
     self.api = api
     self.id = id
   }
 
-  func connect() async {
-    error = nil
-    closed = false
+  /// Keeps the live view open for as long as the panel is: a dropped connection comes back by itself. Ends when the
+  /// chat has no browser window.
+  func run() async {
+    var backoff = Backoff(most: 15)
+    while !Task.isCancelled {
+      live = false
+      guard await connect() else { return }
+      if live { backoff.worked() }
+      try? await Task.sleep(for: .seconds(backoff.wait()))
+    }
+  }
+
+  /// One connection, from start to end. False when another try makes no sense.
+  private func connect() async -> Bool {
     do {
       let state = try await api.call("sessions/" + id + "/browser")
       guard state["window"].flag else {
+        error = nil
         closed = true
-        return
+        return false
       }
+      closed = false
       takeover = state["takeover"]
       address = state["url"].text
       let connection = api.browser(id)
@@ -41,7 +56,12 @@ final class BrowserSession {
         control = false
       }
       while !Task.isCancelled {
-        switch try await connection.receive() {
+        let received = try await connection.receive()
+        if !live {
+          live = true
+          error = nil
+        }
+        switch received {
         case .data(let data): frame = NSImage(data: data)
         case .string(let text):
           let msg = try JSONDecoder().decode(Value.self, from: Data(text.utf8))
@@ -53,7 +73,7 @@ final class BrowserSession {
           switch msg["type"].text {
           case "closed":
             closed = true
-            return
+            return false
           case "dialog", "select":
             reply = msg["defaultPrompt"].text
             choices = Set(msg["options"].list.filter { $0["selected"].flag }.map { $0["value"].text })
@@ -63,7 +83,13 @@ final class BrowserSession {
         @unknown default: break
         }
       }
-    } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+      return false
+    } catch {
+      guard !Task.isCancelled else { return false }
+      self.error = error.localizedDescription
+      if case ClientError.expired = error { return false }
+      return true
+    }
   }
 
   func send(_ value: Value) {
@@ -100,6 +126,8 @@ struct BrowserView: View {
   let layout: Layout
   /// The linked device whose browser the window is in, by name; nil for Rei's own browser.
   let device: String?
+  /// The chat has a browser window now. The panel connects again when one appears.
+  let hasWindow: Bool
   /// Its `takeoverSignal` asks to take over now (the "Take over" button on a takeover card).
   let room: ChatRoom
   let close: () -> Void
@@ -109,12 +137,14 @@ struct BrowserView: View {
   @State private var refresh = UUID()
 
   init(
-    api: API, id: String, layout: Layout, device: String? = nil, room: ChatRoom, close: @escaping () -> Void,
+    api: API, id: String, layout: Layout, device: String? = nil, hasWindow: Bool, room: ChatRoom,
+    close: @escaping () -> Void,
     toggleExpand: @escaping () -> Void
   ) {
     _session = State(initialValue: BrowserSession(api: api, id: id))
     self.layout = layout
     self.device = device
+    self.hasWindow = hasWindow
     self.room = room
     self.close = close
     self.toggleExpand = toggleExpand
@@ -149,7 +179,10 @@ struct BrowserView: View {
       .padding(12)
     }
     .background(Ink.canvas)
-    .task(id: refresh) { await session.connect() }
+    .task(id: refresh) { await session.run() }
+    .onChange(of: hasWindow) {
+      if hasWindow && session.closed { refresh = UUID() }
+    }
     .task(id: room.takeoverSignal) {
       guard room.takeoverSignal > room.takeoverHandled else { return }
       room.takeoverHandled = room.takeoverSignal

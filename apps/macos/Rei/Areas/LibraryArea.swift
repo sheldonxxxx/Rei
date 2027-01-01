@@ -18,6 +18,8 @@ struct LibraryArea: View {
   @AppStorage("library.sort") private var sort = "recent"
 
   @State private var list: LibraryList?
+  /// What `list` was loaded for.
+  @State private var listKey: LoadKey?
   @State private var loadError: String?
   @State private var loading = true
   @State private var loadingMore = false
@@ -151,7 +153,7 @@ struct LibraryArea: View {
       }
     }
     .background(Ink.canvas)
-    .task(id: LoadKey(scope: scope, query: query, type: type, origin: origin, sort: sort, revision: revision)) {
+    .task(id: loadKey) {
       await load()
     }
     .task { await openRoute() }
@@ -183,11 +185,16 @@ struct LibraryArea: View {
     .sheet(isPresented: Binding(get: { purging != nil }, set: { if !$0 { purging = nil } })) {
       if let purging {
         LibraryPurgeSheet(files: purging, model: model) {
+          // Whatever was deleted goes from the list, also when a later file could not be.
+          defer { reload() }
           for file in purging {
-            try await model.api.call("files/\(file.id.segment)", method: "DELETE", body: ["confirm": .bool(true)])
+            do {
+              try await model.api.call("files/\(file.id.segment)", method: "DELETE", body: ["confirm": .bool(true)])
+            } catch ClientError.missing(_) {
+              // Gone already, as after an earlier try that got this far.
+            }
+            selection.remove(file.id)
           }
-          selection.subtract(purging.map(\.id))
-          reload()
         }
       }
     }
@@ -521,13 +528,19 @@ struct LibraryArea: View {
     return items
   }
 
+  private var loadKey: LoadKey {
+    LoadKey(scope: scope, query: query, type: type, origin: origin, sort: sort, revision: revision)
+  }
+
   private func load() async {
     loading = true
+    let key = loadKey
     do {
       try await Task.sleep(for: .milliseconds(query.isEmpty ? 120 : 300))
       let result = try await model.api.call("files", query: queryItems).decoded(LibraryList.self)
       try Task.checkCancellation()
       list = result
+      listKey = key
       loadError = nil
       selection.formIntersection(result.files.map(\.id))
       if case .folder(let id) = scope, !result.folders.contains(where: { $0.id == id }) { scope = .all }
@@ -540,17 +553,20 @@ struct LibraryArea: View {
   }
 
   private func loadMore() async {
-    guard let cursor = list?.nextCursor else { return }
+    let key = loadKey
+    guard let cursor = list?.nextCursor, listKey == key, !loadingMore else { return }
     loadingMore = true
     defer { loadingMore = false }
     var items = queryItems
     items["cursor"] = cursor
     do {
       let next = try await model.api.call("files", query: items).decoded(LibraryList.self)
+      // Another folder, filter or order is showing by now: this page is not part of it.
+      guard loadKey == key, listKey == key, list?.nextCursor == cursor else { return }
       list?.files += next.files.filter { file in !files.contains { $0.id == file.id } }
       list?.folders = next.folders
       list?.nextCursor = next.nextCursor
-    } catch { self.error = error.localizedDescription }
+    } catch { if loadKey == key { self.error = error.localizedDescription } }
   }
 
   /// Another area asked to show a file (a Knowledge link, a chat): open its preview.
