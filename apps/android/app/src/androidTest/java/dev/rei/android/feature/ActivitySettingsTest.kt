@@ -3,12 +3,10 @@ package dev.rei.android.feature
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -31,6 +29,7 @@ import dev.rei.android.feature.activity.RetryTarget
 import dev.rei.android.feature.activity.RunningRow
 import dev.rei.android.feature.settings.AppearanceScreen
 import dev.rei.android.feature.settings.SettingsIndex
+import dev.rei.android.feature.settings.SettingsPage
 import dev.rei.android.feature.settings.updateSummary
 import dev.rei.android.shell.Destination
 import dev.rei.android.shell.DrawerMode
@@ -152,11 +151,11 @@ class ActivitySettingsTest {
         compose.onNodeWithText(str(R.string.activity_empty_done_title)).assertExists()
     }
 
-    private fun showSettings(onSignOut: () -> Unit = {}, onDisconnect: () -> Unit = {}) {
+    private fun showSettings(onSignOut: () -> Unit = {}, onDisconnect: () -> Unit = {}, onOpen: (SettingsPage) -> Unit = {}) {
         compose.setContent {
             ReiTheme {
                 CompositionLocalProvider(LocalShell provides ShellController(Destination.Settings, DrawerMode.Modal, {}, {}, {})) {
-                    SettingsIndex(ReiApi("http://127.0.0.1:1"), "http://127.0.0.1:1", ThemePreference.System, {}, onSignOut, onDisconnect)
+                    SettingsIndex(ReiApi("http://127.0.0.1:1"), "http://127.0.0.1:1", ThemePreference.System, onOpen, onSignOut, onDisconnect)
                 }
             }
         }
@@ -174,9 +173,15 @@ class ActivitySettingsTest {
             R.string.settings_group_capabilities, R.string.settings_page_permissions, R.string.settings_page_connectors, R.string.settings_page_skills, R.string.settings_page_plugins,
             R.string.settings_group_session, R.string.settings_sign_out_row, R.string.settings_disconnect_row,
         ).forEach { compose.onNodeWithText(str(it)).performScrollTo().assertExists() }
-        compose.onNodeWithText(str(R.string.settings_page_providers)).performScrollTo()
-        // Every settings page is native now, so no row hands off to the web app.
-        compose.onAllNodesWithOpensInWeb().assertCountEquals(0)
+    }
+
+    /** Every settings page is native: its row opens that page inside the app, and none hands off to the web app. */
+    @Test
+    fun everySettingsRowOpensItsOwnPage() {
+        val opened = mutableListOf<SettingsPage>()
+        showSettings(onOpen = { opened += it })
+        SettingsPage.entries.forEach { compose.onNodeWithText(str(it.titleRes)).performScrollTo().performClick() }
+        compose.runOnIdle { assertEquals(SettingsPage.entries.toList(), opened) }
     }
 
     @Test
@@ -226,5 +231,3 @@ class ActivitySettingsTest {
         assertEquals(ThemePreference.Dark, chosen)
     }
 }
-
-private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithOpensInWeb() = onAllNodesWithContentDescription("Opens in web")

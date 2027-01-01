@@ -324,7 +324,7 @@ class WidgetsInstrumentedTest {
         store.cacheSpaces("active", listOf(canvasSpace))
 
         val appWidgetId = 9992
-        val startRevision = WidgetUpdater.revision.value
+        val startRevision = WidgetUpdater.revision(WidgetKind.Space).value
         val intent = Intent(context, SpaceWidgetConfigActivity::class.java)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
 
@@ -337,7 +337,7 @@ class WidgetsInstrumentedTest {
 
             compose.waitUntil(timeoutMillis = 5_000L) {
                 WidgetStore.loadSpaceConfig(context, appWidgetId)?.spaceId == canvasSpace.id &&
-                    WidgetUpdater.revision.value > startRevision
+                    WidgetUpdater.revision(WidgetKind.Space).value > startRevision
             }
             assertEquals(Activity.RESULT_OK, scenario.result.resultCode)
             assertEquals(

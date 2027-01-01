@@ -8,6 +8,7 @@ import dev.rei.android.data.SavedConnection
 import dev.rei.android.data.SessionRepository
 import dev.rei.android.data.SpacesRepository
 import dev.rei.android.data.SpaceStaleRevisionException
+import dev.rei.android.data.offline.FakeOfflineReadCache
 import dev.rei.android.di.AppDispatchers
 import dev.rei.android.ui.UiText
 import java.util.concurrent.Executors
@@ -19,6 +20,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -95,6 +97,7 @@ class SpaceDetailViewModelTest {
 
     private fun setupSessionAndVm(
         server: MockWebServer,
+        store: FakeOfflineReadCache? = null,
         dispatch: (RecordedRequest) -> MockResponse,
     ): Triple<SessionRepository, SpacesRepository, SpaceDetailViewModel> {
         server.dispatcher = object : Dispatcher() {
@@ -109,10 +112,10 @@ class SpaceDetailViewModelTest {
         val scope = CoroutineScope(SupervisorJob() + mainThread)
         scopes += scope
         val session = SessionRepository(scope, FakeCredentials(SavedConnection(url, "tok")), dispatchers, autoRestore = false)
-        val spaces = SpacesRepository(scope, session, dispatchers)
+        val spaces = SpacesRepository(scope, session, dispatchers, offlineStore = store)
         session.restore()
         runBlocking { withTimeout(5_000) { session.state.first { it.signedIn } } }
-        val vm = SpaceDetailViewModel(session, spaces, "sp1").also { models += it }
+        val vm = SpaceDetailViewModel(session, spaces, "sp1", offlineStore = store).also { models += it }
         return Triple(session, spaces, vm)
     }
 
@@ -257,6 +260,82 @@ class SpaceDetailViewModelTest {
             vm.trash()
             val trashed = withTimeout(5_000) { vm.state.first { it.trashed } }
             assertTrue(trashed.trashed)
+        }
+    }
+
+    private suspend fun SpaceDetailViewModel.keptCopy() = withTimeout(5_000) { state.first { it.detail != null } }.detail!!
+
+    @Test
+    fun aSpaceDeletedElsewhereIsSaidToBeGoneAndItsCopyIsRemoved() = runBlocking {
+        MockWebServer().use { server ->
+            val gone = java.util.concurrent.atomic.AtomicBoolean(false)
+            val store = FakeOfflineReadCache()
+            val (_, _, vm) = setupSessionAndVm(server, store) {
+                if (gone.get()) response("""{"error":{"code":"not_found","message":"No such Space"}}""", 404)
+                else response("""{"space":${detailJson(revision = 3)}}""")
+            }
+            vm.keptCopy()
+            withTimeout(5_000) { while (store.cachedSpaceDetail("sp1") == null) delay(10) }
+
+            gone.set(true)
+            vm.handleGlobalEvent(GlobalEvent.SpacesChanged("sp1"))
+            val state = withTimeout(5_000) { vm.state.first { it.detail == null } }
+            assertEquals(UiText.Resource(R.string.space_detail_gone), state.error)
+            withTimeout(5_000) { while (store.cachedSpaceDetail("sp1") != null) delay(10) }
+        }
+    }
+
+    @Test
+    fun aKeptCopyTheServerDidNotConfirmIsReadOnlyUntilItDoes() = runBlocking {
+        MockWebServer().use { server ->
+            val down = java.util.concurrent.atomic.AtomicBoolean(false)
+            val store = FakeOfflineReadCache()
+            val answer = { _: RecordedRequest -> if (down.get()) MockResponse().setResponseCode(503) else response("""{"space":${detailJson(revision = 3)}}""") }
+            val (session, spaces, first) = setupSessionAndVm(server, store, answer)
+            first.keptCopy()
+            withTimeout(5_000) { while (store.cachedSpaceDetail("sp1") == null) delay(10) }
+
+            down.set(true)
+            // Already confirmed in this visit: it may be old, but it stays usable.
+            first.refreshQuietly()
+            val old = withTimeout(5_000) { first.state.first { it.staleReason != null } }
+            assertEquals(false, old.savedCopyOnly)
+
+            val again = SpaceDetailViewModel(session, spaces, "sp1", offlineStore = store).also { models += it }
+            val kept = withTimeout(5_000) { again.state.first { it.staleReason != null } }
+            assertEquals(3, kept.detail?.space?.revision)
+            assertTrue(kept.savedCopyOnly)
+
+            down.set(false)
+            again.retry()
+            val live = withTimeout(5_000) { again.state.first { it.staleReason == null && !it.fromCache && it.detail != null } }
+            assertEquals(false, live.savedCopyOnly)
+        }
+    }
+
+    @Test
+    fun anActionsAnswerDoesNotUndoAChangeMadeMeanwhile() = runBlocking {
+        MockWebServer().use { server ->
+            val release = java.util.concurrent.CountDownLatch(1)
+            val (_, _, vm) = setupSessionAndVm(server) { request ->
+                when (request.path) {
+                    "/api/spaces/sp1/actions" -> {
+                        release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                        response("""{"sessionId":"s-action","messageId":"m1","runId":"r1"}""")
+                    }
+                    "/api/spaces/sp1/mutate" -> response("""{"space":${detailJson(revision = 4)}}""")
+                    else -> response("""{"space":${detailJson(revision = 3)}}""")
+                }
+            }
+            vm.keptCopy()
+            val action = Json.parseToJsonElement("""{"version":"1.0","action":{"name":"go","surfaceId":"sp1","sourceComponentId":"c1","context":{}}}""").jsonObject
+            val sending = kotlinx.coroutines.CoroutineScope(mainThread).launch { vm.dispatchAction(action) }
+            vm.mutate(dev.rei.android.data.SpaceDataOp(dev.rei.android.data.SpaceDataOpKind.Set, "/note", kotlinx.serialization.json.JsonPrimitive("x")))
+            release.countDown()
+            withTimeout(5_000) { sending.join() }
+            val space = vm.state.value.detail!!.space
+            assertEquals("s-action", space.pairedSessionId)
+            assertEquals("the next change must build on the newest revision", 4, space.revision)
         }
     }
 }

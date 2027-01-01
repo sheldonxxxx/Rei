@@ -46,4 +46,14 @@ class PreviewKindTest {
         assertEquals("image/png", downloadMimeType("photo", "image/png; charset=binary"))
         assertEquals("*/*", downloadMimeType("mystery", "application/octet-stream"))
     }
+
+    @Test
+    fun theDocumentRendererGetsANameThatSaysWhatTheFileIs() {
+        val pdf = "application/pdf"
+        assertEquals("Invoice.pdf", documentName("Invoice", pdf))
+        assertEquals("Report v1.2.pdf", documentName("Report v1.2", pdf))
+        assertEquals("Plan.final.pdf", documentName("Plan.final", pdf))
+        assertEquals("Letter.docx", documentName("Letter", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+        for (name in listOf("a.PDF", "b.xltm", "c.dot", "d.pot")) assertEquals(name, documentName(name, "application/octet-stream"))
+    }
 }

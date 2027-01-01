@@ -272,14 +272,14 @@ class ShellViewModel(
                     offlineStore = container.offlineStore,
                     onActivityUpdated = { feed, agentNames ->
                         val app = container.appContext
-                        val snapshot = dev.rei.android.feature.widgets.buildActivityWidgetSnapshot(
-                            feed = feed,
-                            agentNames = agentNames,
-                            resolveText = { it.asString(app) },
-                            nowMs = System.currentTimeMillis(),
-                        )
-                        dev.rei.android.feature.widgets.WidgetStore.saveActivitySnapshot(app, snapshot)
-                        dev.rei.android.feature.widgets.WidgetUpdater.refreshActivityAsync(app)
+                        dev.rei.android.feature.widgets.WidgetUpdater.showActivity(app) {
+                            dev.rei.android.feature.widgets.buildActivityWidgetSnapshot(
+                                feed = feed,
+                                agentNames = agentNames,
+                                resolveText = { it.asString(app) },
+                                nowMs = System.currentTimeMillis(),
+                            )
+                        }
                     },
                 )
             }

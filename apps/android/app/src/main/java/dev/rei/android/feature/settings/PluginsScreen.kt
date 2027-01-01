@@ -30,7 +30,6 @@ import dev.rei.android.data.ReiApiException
 import dev.rei.android.data.obj
 import dev.rei.android.data.objects
 import dev.rei.android.data.suspendRunCatching
-import dev.rei.android.readUpTo
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.EmptyState
@@ -43,7 +42,6 @@ import dev.rei.android.ui.components.markdown.ReiMarkdown
 import dev.rei.android.ui.icons.ReiIcons
 import kotlinx.serialization.json.JsonObject
 
-private const val MaxImportBytes = 8 * 1024 * 1024
 private const val NewPlugin = "new"
 
 /**
@@ -66,12 +64,10 @@ private fun PluginList(api: ReiApi, onBack: () -> Unit, onOpen: (String) -> Unit
         if (uri == null) return@rememberLauncherForActivityResult
         problem = null
         writes.run {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readUpTo(MaxImportBytes + 1) }
-            when {
-                bytes == null -> problem = UiText.Resource(R.string.settings_skills_read_err)
-                bytes.size > MaxImportBytes -> problem = UiText.Resource(R.string.settings_skills_too_large)
-                else -> {
-                    val id = api.request("POST", listOf("api", "plugins", "import"), pluginZipBody(bytes)).obj("plugin").pluginRow().id
+            when (val picked = readImport(context.contentResolver, uri, ::pluginZipBody)) {
+                is ImportFile.Refused -> problem = picked.reason
+                is ImportFile.Ready -> {
+                    val id = api.request("POST", listOf("api", "plugins", "import"), picked.body).obj("plugin").pluginRow().id
                     list.reload()
                     onOpen(id)
                 }
@@ -119,16 +115,21 @@ fun PluginEditScreen(api: ReiApi, id: String, onBack: () -> Unit, onSaved: (Stri
         SubScreen(stringResource(R.string.settings_plugins_edit_title), onBack, busy = loaded.loading, error = loaded.error, onRetry = loaded::reload) {}
         return
     }
+    // Kept with the revision it was made from: a newer one loaded meanwhile must not be overwritten without the server saying so.
+    var draft by rememberSettingsState<PluginDraft?>("plugins.edit.draft:$id") { null }
+    val base = PluginDraft(data?.pkg ?: emptyPackage(), data?.row?.revision)
     PluginEditor(
-        initial = data?.pkg ?: emptyPackage(),
+        pkg = (draft ?: base).pkg,
+        onChange = { draft = (draft ?: base).copy(pkg = it) },
         existing = data != null,
         busy = writes.busy,
         error = writes.error,
         onCancel = onBack,
         onSave = { pkg ->
             writes.run {
-                val saved = if (data != null) api.request("PATCH", listOf("api", "plugins", id), savePluginBody(pkg, data.row.revision))
+                val saved = if (data != null) api.request("PATCH", listOf("api", "plugins", id), savePluginBody(pkg, (draft ?: base).revision))
                 else api.request("POST", listOf("api", "plugins"), savePluginBody(pkg, null))
+                draft = null
                 onSaved(saved.obj("plugin").pluginRow().id)
             }
         },
@@ -144,8 +145,8 @@ fun PluginDetailScreen(api: ReiApi, id: String, onBack: () -> Unit, onEdit: (Str
     val writes = rememberWrites()
     val loaded = rememberResource("plugins.detail", id) { pluginDetail(api.request("GET", listOf("api", "plugins", id))) }
     val agents = rememberResource("plugins.agents", api) { suspendRunCatching { api.request("GET", listOf("api", "agents")).objects("agents").map { it.agentOption() } }.getOrDefault(emptyList()) }
-    var history by remember { mutableStateOf<PluginDetailData?>(null) }
-    var confirmRemove by remember { mutableStateOf(false) }
+    var history by rememberSettingsState<PluginDetailData?>("plugins.detail.history:$id") { null }
+    var confirmRemove by rememberSettingsState("plugins.detail.remove:$id") { false }
     val data = loaded.value
     val exporter = rememberPackageExport(api, "plugins", id)
 
@@ -255,29 +256,33 @@ private fun PluginSkillRow(api: ReiApi, skill: PackageSkill, dividerBelow: Boole
     if (open) Box(Modifier.padding(16.dp)) { ReiMarkdown(splitSkillMd(skill.skillMd).body, api) }
 }
 
+/** A plugin being written, with the revision it started from (null for a new one). */
+private data class PluginDraft(val pkg: PluginPackage, val revision: Long?)
+
 @Composable
-private fun PluginEditor(initial: PluginPackage, existing: Boolean, busy: Boolean, error: UiText?, onSave: (PluginPackage) -> Unit, onCancel: () -> Unit) {
-    // The draft lives in remember (not saved state): it can hold connection addresses and is rebuilt from the plugin on return.
-    var pkg by remember(initial) { mutableStateOf(initial) }
+private fun PluginEditor(
+    pkg: PluginPackage, onChange: (PluginPackage) -> Unit, existing: Boolean, busy: Boolean, error: UiText?,
+    onSave: (PluginPackage) -> Unit, onCancel: () -> Unit,
+) {
     var problem by remember { mutableStateOf<UiText?>(null) }
     SubScreen(stringResource(if (existing) R.string.settings_plugins_edit_title else R.string.settings_plugins_new_btn), onCancel, busy = busy, error = problem ?: error) {
         FormGroup {
-            ReiTextField(pkg.name, { pkg = pkg.copy(name = it) }, stringResource(R.string.settings_triggers_name_label), placeholder = stringResource(R.string.settings_plugins_name_placeholder), enabled = !existing && !busy)
-            ReiTextField(pkg.description, { pkg = pkg.copy(description = it) }, stringResource(R.string.knowledge_page_field_description), singleLine = false, minLines = 2, enabled = !busy)
+            ReiTextField(pkg.name, { onChange(pkg.copy(name = it)) }, stringResource(R.string.settings_triggers_name_label), placeholder = stringResource(R.string.settings_plugins_name_placeholder), enabled = !existing && !busy)
+            ReiTextField(pkg.description, { onChange(pkg.copy(description = it)) }, stringResource(R.string.knowledge_page_field_description), singleLine = false, minLines = 2, enabled = !busy)
         }
         pkg.skills.forEachIndexed { index, skill ->
             FormGroup(title = stringResource(R.string.settings_plugins_skill_header, index + 1)) {
-                ReiTextField(skill.name, { pkg = pkg.renameSkill(index, it) }, stringResource(R.string.settings_plugins_skill_name), enabled = !busy)
-                ReiTextField(skill.skillMd, { pkg = pkg.setSkillMd(index, it) }, stringResource(R.string.settings_skills_md_label), singleLine = false, minLines = 6, enabled = !busy)
-                FormButton(stringResource(R.string.settings_plugins_remove_skill), primary = false, enabled = !busy, onClick = { pkg = pkg.removeSkill(index) })
+                ReiTextField(skill.name, { onChange(pkg.renameSkill(index, it)) }, stringResource(R.string.settings_plugins_skill_name), enabled = !busy)
+                ReiTextField(skill.skillMd, { onChange(pkg.setSkillMd(index, it)) }, stringResource(R.string.settings_skills_md_label), singleLine = false, minLines = 6, enabled = !busy)
+                FormButton(stringResource(R.string.settings_plugins_remove_skill), primary = false, enabled = !busy, onClick = { onChange(pkg.removeSkill(index)) })
             }
         }
-        FormGroup { FormButton(stringResource(R.string.settings_plugins_add_skill), primary = false, enabled = !busy, onClick = { pkg = pkg.addSkill() }) }
+        FormGroup { FormButton(stringResource(R.string.settings_plugins_add_skill), primary = false, enabled = !busy, onClick = { onChange(pkg.addSkill()) }) }
         pkg.mcp.forEachIndexed { index, connection ->
             FormGroup(title = stringResource(R.string.settings_plugins_conn_header, index + 1)) {
-                ReiTextField(connection.name, { v -> pkg = pkg.updateConnection(index) { it.copy(name = v) } }, stringResource(R.string.settings_plugins_conn_name), enabled = !busy)
-                ReiTextField(connection.url, { v -> pkg = pkg.updateConnection(index) { it.copy(url = v) } }, stringResource(R.string.settings_plugins_server_url), placeholder = stringResource(R.string.settings_conn_address_placeholder), enabled = !busy)
-                ChoiceRow(stringResource(R.string.settings_plugins_auth_label), connection.auth, ConnectionAuth, onSelect = { v -> pkg = pkg.updateConnection(index) { it.copy(auth = v) } }, enabled = !busy)
+                ReiTextField(connection.name, { v -> onChange(pkg.updateConnection(index) { it.copy(name = v) }) }, stringResource(R.string.settings_plugins_conn_name), enabled = !busy)
+                ReiTextField(connection.url, { v -> onChange(pkg.updateConnection(index) { it.copy(url = v) }) }, stringResource(R.string.settings_plugins_server_url), placeholder = stringResource(R.string.settings_conn_address_placeholder), enabled = !busy)
+                ChoiceRow(stringResource(R.string.settings_plugins_auth_label), connection.auth, ConnectionAuth, onSelect = { v -> onChange(pkg.updateConnection(index) { it.copy(auth = v) }) }, enabled = !busy)
                 if (pkg.skills.isNotEmpty()) {
                     Text(stringResource(R.string.settings_plugins_skills_first), style = MaterialTheme.typography.labelLarge)
                     pkg.skills.forEach { skill ->
@@ -287,7 +292,7 @@ private fun PluginEditor(initial: PluginPackage, existing: Boolean, busy: Boolea
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .toggleable(value = checked, enabled = !busy, role = Role.Checkbox) { on ->
-                                    pkg = pkg.updateConnection(index) { it.withSkill(skill.name, on) }
+                                    onChange(pkg.updateConnection(index) { it.withSkill(skill.name, on) })
                                 }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -297,10 +302,10 @@ private fun PluginEditor(initial: PluginPackage, existing: Boolean, busy: Boolea
                         }
                     }
                 }
-                FormButton(stringResource(R.string.settings_plugins_remove_conn), primary = false, enabled = !busy, onClick = { pkg = pkg.removeConnection(index) })
+                FormButton(stringResource(R.string.settings_plugins_remove_conn), primary = false, enabled = !busy, onClick = { onChange(pkg.removeConnection(index)) })
             }
         }
-        FormGroup { FormButton(stringResource(R.string.settings_plugins_add_conn), primary = false, enabled = !busy, onClick = { pkg = pkg.addConnection() }) }
+        FormGroup { FormButton(stringResource(R.string.settings_plugins_add_conn), primary = false, enabled = !busy, onClick = { onChange(pkg.addConnection()) }) }
         FormGroup {
             FormButton(stringResource(if (busy) R.string.knowledge_page_saving else R.string.settings_plugins_save_btn), enabled = !busy, onClick = {
                 problem = packageProblem(pkg)

@@ -29,7 +29,6 @@ import dev.rei.android.data.ReiApi
 import dev.rei.android.data.ReiApiException
 import dev.rei.android.data.suspendRunCatching
 import dev.rei.android.data.objects
-import dev.rei.android.readUpTo
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.components.ConfirmDialog
 import dev.rei.android.ui.components.EmptyState
@@ -44,7 +43,6 @@ import dev.rei.android.ui.components.markdown.ReiMarkdown
 import dev.rei.android.ui.icons.ReiIcons
 import kotlinx.serialization.json.JsonObject
 
-private const val MaxImportBytes = 8 * 1024 * 1024
 
 /**
  * Skills: instructions an assistant reads before a task, standalone or from a plugin. [onOpenPlugin] opens the plugin a skill
@@ -67,7 +65,7 @@ private fun SkillList(api: ReiApi, onBack: () -> Unit, onOpen: (String) -> Unit)
     var creating by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
     var description by rememberSaveable { mutableStateOf("") }
-    var body by rememberSaveable { mutableStateOf("") }
+    var body by rememberLongText()
     var problem by remember { mutableStateOf<UiText?>(null) }
     fun created(response: JsonObject) {
         creating = false; name = ""; description = ""; body = ""
@@ -79,14 +77,12 @@ private fun SkillList(api: ReiApi, onBack: () -> Unit, onOpen: (String) -> Unit)
         problem = null
         writes.run {
             val resolver = context.contentResolver
-            val bytes = resolver.openInputStream(uri)?.use { it.readUpTo(MaxImportBytes + 1) }
-            when {
-                bytes == null -> problem = UiText.Resource(R.string.settings_skills_read_err)
-                bytes.size > MaxImportBytes -> problem = UiText.Resource(R.string.settings_skills_too_large)
-                else -> {
-                    val label = uri.lastPathSegment.orEmpty().substringAfterLast('/')
-                    created(api.request("POST", listOf("api", "skills"), importBody(label, resolver.getType(uri), bytes)))
-                }
+            val picked = readImport(resolver, uri) { bytes ->
+                importBody(uri.lastPathSegment.orEmpty().substringAfterLast('/'), resolver.getType(uri), bytes)
+            }
+            when (picked) {
+                is ImportFile.Refused -> problem = picked.reason
+                is ImportFile.Ready -> created(api.request("POST", listOf("api", "skills"), picked.body))
             }
         }
     }
@@ -161,8 +157,8 @@ fun SkillDetailScreen(api: ReiApi, id: String, onBack: () -> Unit, onOpenPlugin:
     }
     val agents = rememberResource("skills.agents", api) { suspendRunCatching { api.request("GET", listOf("api", "agents")).objects("agents").map { it.agentOption() } }.getOrDefault(emptyList()) }
     var editing by rememberSaveable { mutableStateOf(false) }
-    var text by rememberSaveable { mutableStateOf("") }
-    var confirmDelete by remember { mutableStateOf(false) }
+    var text by rememberLongText()
+    var confirmDelete by rememberSettingsState("skills.detail.delete:$id") { false }
     val data = loaded.value
     val exporter = rememberPackageExport(api, "skills", id)
     SubScreen(data?.skill?.name ?: stringResource(R.string.settings_skills_single), onBack,
@@ -195,7 +191,8 @@ fun SkillDetailScreen(api: ReiApi, id: String, onBack: () -> Unit, onOpenPlugin:
                 FormGroup { FormButton(stringResource(R.string.settings_skills_edit_md), primary = false, enabled = !writes.busy && data.skillMd != null, onClick = { text = data.skillMd?.content.orEmpty(); editing = true }) }
             }
             val skillMd = data.skillMd
-            if (editing && skillMd != null) {
+            // An older version is only looked at: saving there would bring back its other files as well.
+            if (editing && data.current && skillMd != null) {
                 FormGroup(title = stringResource(R.string.settings_skills_md_label), note = stringResource(R.string.settings_skills_md_note)) {
                     ReiTextField(text, { text = it }, stringResource(R.string.settings_skills_md_label), singleLine = false, minLines = 12, enabled = !writes.busy)
                     FormButton(stringResource(R.string.common_save), enabled = !writes.busy && text != skillMd.content, onClick = {
@@ -221,7 +218,13 @@ fun SkillDetailScreen(api: ReiApi, id: String, onBack: () -> Unit, onOpenPlugin:
             }
             val options = agents.value.orEmpty()
             if (options.size > 1 && data.current && !skill.builtIn) {
-                AgentAllow(options, skill.agents, enabled = !writes.busy) { body -> writes.run(loaded::reload) { api.request("PATCH", listOf("api", "skills", id), body) } }
+                var allow by rememberSettingsState<Pair<Boolean, Set<String>>?>("skills.detail.agents:$id") { null }
+                AgentAllow(options, skill.agents, allow, { allow = it }, enabled = !writes.busy) { body ->
+                    writes.run {
+                        api.request("PATCH", listOf("api", "skills", id), body)
+                        if (loaded.refresh()) allow = null
+                    }
+                }
             }
             SettingsGroup(title = stringResource(R.string.settings_skills_versions_group)) {
                 data.versions.forEachIndexed { index, version ->
@@ -283,11 +286,13 @@ private fun SkillFileRow(file: SkillFile, dividerBelow: Boolean) {
 
 /** Which agents see the skill: all, or only the ones ticked. Shown only when there is more than one agent. */
 @Composable
-private fun AgentAllow(agents: List<AgentOption>, saved: List<String>?, enabled: Boolean, onSave: (JsonObject) -> Unit) {
-    var only by remember(saved) { mutableStateOf(saved != null) }
-    var picked by remember(saved) { mutableStateOf((saved ?: agents.map { it.id }).toSet()) }
+private fun AgentAllow(
+    agents: List<AgentOption>, saved: List<String>?, edited: Pair<Boolean, Set<String>>?, onEdit: (Pair<Boolean, Set<String>>) -> Unit,
+    enabled: Boolean, onSave: (JsonObject) -> Unit,
+) {
+    val (only, picked) = edited ?: ((saved != null) to (saved ?: agents.map { it.id }).toSet())
     FormGroup(title = stringResource(R.string.settings_skills_who_group)) {
-        ChoiceRowInline(only, enabled) { only = it }
+        ChoiceRowInline(only, enabled) { onEdit(it to picked) }
         if (only) agents.forEach { agent ->
             val checked = agent.id in picked
             Row(
@@ -295,7 +300,7 @@ private fun AgentAllow(agents: List<AgentOption>, saved: List<String>?, enabled:
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .toggleable(value = checked, enabled = enabled, role = Role.Checkbox) { on ->
-                        picked = if (on) picked + agent.id else picked - agent.id
+                        onEdit(only to if (on) picked + agent.id else picked - agent.id)
                     }
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,

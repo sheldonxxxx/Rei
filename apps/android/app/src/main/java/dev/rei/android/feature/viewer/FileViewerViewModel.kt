@@ -3,6 +3,7 @@ package dev.rei.android.feature.viewer
 import android.content.ContentResolver
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -35,6 +36,7 @@ import dev.rei.android.ui.UiText
 import dev.rei.android.ui.asUiText
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -120,6 +122,8 @@ class FileViewerViewModel(
     private val videoCacheDir: File? = null,
     private val offlineStore: OfflineReadCache? = null,
     private val driveCache: DriveCache? = null,
+    /** Where a download runs: it goes on when the viewer is closed. Null means the viewer's own scope. */
+    private val downloadScope: CoroutineScope? = null,
 ) : ViewModel() {
     private val initialCompatibility = savedStateHandle.get<Boolean>(KeyCompatibility) ?: false
     private val preferredVersionId = savedStateHandle.get<String>(KeyShownVersionId) ?: pinnedVersionId
@@ -152,15 +156,7 @@ class FileViewerViewModel(
         load?.cancel()
         load = viewModelScope.launch {
             if (session.state.value.offline) {
-                val cached = withContext(dispatchers.io) { offlineStore?.cachedLibraryFileAsDetail(fileId) }
-                if (cached != null) {
-                    val chosen = cached.file.current
-                    savedStateHandle[KeyShownVersionId] = chosen.versionId
-                    mutable.update { it.copy(detail = cached, shown = chosen) }
-                    preview(api, chosen)
-                } else {
-                    mutable.update { it.copy(error = UiText.Resource(R.string.viewer_err_offline_uncached)) }
-                }
+                openKept(api, UiText.Resource(R.string.viewer_err_offline_uncached))
                 return@launch
             }
             try {
@@ -168,23 +164,35 @@ class FileViewerViewModel(
                 val versions = detail.versions.sortedByDescending { it.number }
                 val targetVersionId = savedStateHandle.get<String>(KeyShownVersionId) ?: preferredVersionId
                 val chosen = versions.firstOrNull { it.versionId == targetVersionId } ?: detail.file.current
-                savedStateHandle[KeyShownVersionId] = chosen.versionId
                 mutable.update { it.copy(detail = detail.copy(versions = versions), shown = chosen) }
                 preview(api, chosen)
             } catch (failure: CancellationException) {
                 throw failure
             } catch (failure: Exception) {
-                val cached = withContext(dispatchers.io) { offlineStore?.cachedLibraryFileAsDetail(fileId) }
-                if (cached != null) {
-                    val chosen = cached.file.current
-                    savedStateHandle[KeyShownVersionId] = chosen.versionId
-                    mutable.update { it.copy(detail = cached, shown = chosen) }
-                    preview(api, chosen)
-                } else {
-                    mutable.update { it.copy(error = failure.asUiText(UiText.Resource(R.string.viewer_err_open))) }
-                }
+                openKept(api, failure.asUiText(UiText.Resource(R.string.viewer_err_open)))
             }
         }
+    }
+
+    /**
+     * Opens what this phone keeps of the file, when the server can't be asked. A version you asked for is shown only when it is
+     * kept itself: another one in its place would look like it. [missing] says why there is nothing to show.
+     */
+    private suspend fun openKept(api: ReiApi, missing: UiText) {
+        val wanted = savedStateHandle.get<String>(KeyShownVersionId) ?: preferredVersionId
+        val kept = withContext(dispatchers.io) { offlineStore?.cachedLibraryFileAsDetail(fileId) }
+        val latest = kept?.file?.current
+        val chosen = when {
+            latest == null -> null
+            wanted == null || wanted == latest.versionId -> latest
+            else -> latest.copy(versionId = wanted, number = 0).takeIf { findLocalFile(it) != null }
+        }
+        if (kept == null || chosen == null) {
+            mutable.update { it.copy(error = missing) }
+            return
+        }
+        mutable.update { it.copy(detail = kept, shown = chosen) }
+        preview(api, chosen)
     }
 
     fun showVersion(version: LibraryVersion) {
@@ -269,7 +277,7 @@ class FileViewerViewModel(
                     if (compat) ViewerContent.Document(bytes, "preview.pdf", "application/pdf")
                     else {
                         persistToDriveCache(version, bytes)
-                        ViewerContent.Document(bytes, version.name, version.mediaType)
+                        ViewerContent.Document(bytes, documentName(version.name, version.mediaType), version.mediaType)
                     }
                 }
             }
@@ -336,7 +344,7 @@ class FileViewerViewModel(
         }
         PreviewKind.Pdf, PreviewKind.Office -> {
             if (file.length() > MaxBytes) ViewerContent.Unavailable(UiText.Resource(R.string.viewer_err_too_large))
-            else ViewerContent.Document(withContext(dispatchers.io) { file.readBytes() }, version.name, version.mediaType)
+            else ViewerContent.Document(withContext(dispatchers.io) { file.readBytes() }, documentName(version.name, version.mediaType), version.mediaType)
         }
     }
 
@@ -532,14 +540,19 @@ class FileViewerViewModel(
             savedStateHandle.remove<String>(KeyPendingDownloadVersionId)
             return
         }
-        completeDownload { resolver.openOutputStream(destination, "wt") }
+        completeDownload(
+            openOutput = { resolver.openOutputStream(destination, "wt") },
+            discard = { DocumentsContract.deleteDocument(resolver, destination) },
+        )
     }
 
-    internal fun completeDownload(openOutput: () -> java.io.OutputStream?) {
+    /** Writes the pending version to [openOutput]. When that fails half-way, [discard] removes the incomplete file. */
+    internal fun completeDownload(discard: () -> Unit = {}, openOutput: () -> java.io.OutputStream?) {
         val versionId = savedStateHandle.remove<String>(KeyPendingDownloadVersionId) ?: return
         val api = api ?: return
         mutable.update { it.copy(working = true) }
-        viewModelScope.launch {
+        (downloadScope ?: viewModelScope).launch {
+            var complete = false
             try {
                 val version = mutable.value.detail?.versions?.firstOrNull { it.versionId == versionId }
                     ?: api.libraryDetail(fileId).let { detail ->
@@ -557,6 +570,7 @@ class FileViewerViewModel(
                         }
                     }
                 }
+                complete = true
                 workspace.showNotice(
                     UiText.Resource(R.string.viewer_notice_saved, downloadFilename(version.name, version.mediaType)),
                 )
@@ -570,6 +584,7 @@ class FileViewerViewModel(
                     ),
                 )
             } finally {
+                if (!complete) withContext(NonCancellable + dispatchers.io) { runCatching(discard) }
                 mutable.update { it.copy(working = false) }
             }
         }
@@ -597,6 +612,7 @@ class FileViewerViewModel(
                     videoCacheDir = File(container.appContext.cacheDir, "viewer-video"),
                     offlineStore = container.offlineStore,
                     driveCache = DriveCache(container.offlinePaths.driveCache),
+                    downloadScope = container.appScope,
                 )
             }
         }

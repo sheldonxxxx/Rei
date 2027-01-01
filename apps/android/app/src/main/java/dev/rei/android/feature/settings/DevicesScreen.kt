@@ -40,11 +40,11 @@ fun DevicesScreen(api: ReiApi, onCurrentRevoked: () -> Unit, onBack: () -> Unit)
             DeviceItem(it.id, it.label, it.kind, it.current, it.lastSeenAt)
         }
     }
-    var sheet by remember { mutableStateOf<DeviceItem?>(null) }
-    var renaming by remember { mutableStateOf<DeviceItem?>(null) }
-    var revoking by remember { mutableStateOf<DeviceItem?>(null) }
+    var sheet by rememberSettingsState<DeviceItem?>("devices.sheet") { null }
+    var renaming by rememberSettingsState<TextEdit<DeviceItem>?>("devices.renaming") { null }
+    var revoking by rememberSettingsState<DeviceItem?>("devices.revoking") { null }
 
-    SubScreen(stringResource(R.string.settings_page_devices), onBack, busy = writes.busy || devices.loading, error = writes.error ?: devices.error, onRetry = devices::reload) {
+    SubScreen(stringResource(R.string.settings_page_devices), onBack, busy = writes.busy || devices.loading, error = writes.error.takeIf { renaming == null } ?: devices.error, onRetry = devices::reload) {
         val list = devices.value
         when {
             list == null -> Unit
@@ -68,17 +68,19 @@ fun DevicesScreen(api: ReiApi, onCurrentRevoked: () -> Unit, onBack: () -> Unit)
     }
     sheet?.let { device ->
         ReiSheet(onDismiss = { sheet = null }, title = device.label) {
-            SettingsRow(stringResource(R.string.drawer_chat_rename), icon = ReiIcons.Edit, onClick = { sheet = null; renaming = device })
+            SettingsRow(stringResource(R.string.drawer_chat_rename), icon = ReiIcons.Edit, onClick = { sheet = null; writes.error = null; renaming = TextEdit(device, device.label) })
             SettingsRow(stringResource(R.string.settings_devices_revoke), icon = ReiIcons.Trash, destructive = true, onClick = { sheet = null; revoking = device })
         }
     }
-    renaming?.let { device ->
+    renaming?.let { edit ->
+        val device = edit.target
         TextEditDialog(
-            title = stringResource(R.string.settings_devices_rename_title), label = stringResource(R.string.settings_devices_name_label), initial = device.label, limit = 60,
-            onDismiss = { renaming = null },
+            title = stringResource(R.string.settings_devices_rename_title), label = stringResource(R.string.settings_devices_name_label), initial = device.label,
+            value = edit.text, onValueChange = { renaming = edit.copy(text = it) }, limit = 60,
+            busy = writes.busy, error = writes.error?.asString(),
+            onDismiss = { renaming = null; writes.error = null },
             onSave = { value ->
-                renaming = null
-                writes.run(devices::reload) { api.request("PATCH", path + device.id, buildJsonObject { put("label", value) }) }
+                writes.run({ renaming = null; devices.reload() }) { api.request("PATCH", path + device.id, buildJsonObject { put("label", value) }) }
             },
         )
     }

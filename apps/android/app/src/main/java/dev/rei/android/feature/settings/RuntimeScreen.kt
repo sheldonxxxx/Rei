@@ -50,12 +50,12 @@ fun RuntimeScreen(api: ReiApi, onBack: () -> Unit) {
     val writes = rememberWrites()
     val data = rememberResource("runtime", api) { loadRuntime(api) }
     var tab by rememberSaveable { mutableStateOf(RuntimeTab.Context) }
-    var draft by remember(data.value) { mutableStateOf(data.value?.draft()) }
+    var edited by rememberSettingsState<RuntimeDraft?>("runtime.edited") { null }
     var problem by remember { mutableStateOf<UiText?>(null) }
     var saved by remember { mutableStateOf(false) }
     val loaded = data.value
     SubScreen(stringResource(R.string.settings_page_runtime), onBack, busy = writes.busy || data.loading, error = problem ?: writes.error ?: data.error, onRetry = data::reload) {
-        val current = draft
+        val current = edited ?: remember(loaded) { loaded?.draft() }
         if (loaded != null && current != null) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 RuntimeTab.entries.forEach { FilterChip(tab == it, { tab = it }, { Text(stringResource(it.labelRes)) }) }
@@ -65,14 +65,14 @@ fun RuntimeScreen(api: ReiApi, onBack: () -> Unit) {
                     section.switches.forEach { (flag, label) ->
                         SettingsSwitchRow(
                             label.asString(), current.flags[flag] ?: DefaultFlags.getValue(flag),
-                            { on -> draft = current.copy(flags = current.flags + (flag to on)); saved = false },
+                            { on -> edited = current.copy(flags = current.flags + (flag to on)); saved = false },
                             enabled = !writes.busy,
                         )
                     }
                     section.fields.forEach { field ->
                         NumberField(
                             current.texts[field.key].orEmpty(),
-                            { text -> draft = current.copy(texts = current.texts + (field.key to text)); saved = false },
+                            { text -> edited = current.copy(texts = current.texts + (field.key to text)); saved = false },
                             field.label.asString(),
                             supportingText = stringResource(R.string.settings_runtime_field_help_default, field.help.asString(), field.defaultText.asString()),
                             enabled = !writes.busy,
@@ -87,20 +87,23 @@ fun RuntimeScreen(api: ReiApi, onBack: () -> Unit) {
                         is RuntimeSave.Invalid -> { tab = save.tab; problem = save.message }
                         is RuntimeSave.Ready -> {
                             problem = null
-                            writes.run({ saved = true; data.reload() }) {
+                            writes.run({ saved = true }) {
                                 api.request("PUT", listOf("api", "settings", "context"), save.context)
                                 api.request("PUT", listOf("api", "settings", "behavior"), save.behavior)
                                 if (save.timeouts != null) api.request("PUT", listOf("api", "settings", "models"), buildJsonObject { put("deadlines", save.timeouts) })
+                                if (data.refresh()) edited = null
                             }
                         }
                     }
                 })
                 FormButton(stringResource(R.string.settings_runtime_reset), primary = false, enabled = !writes.busy, onClick = {
                     problem = null
-                    writes.run({ saved = true; data.reload() }) {
+                    writes.run({ saved = true }) {
                         api.request("PUT", listOf("api", "settings", "context"), buildJsonObject { put("compaction", JsonNull); put("home", JsonNull) })
                         api.request("PUT", listOf("api", "settings", "behavior"), runtimeResetBehavior(loaded.behavior))
                         api.request("PUT", listOf("api", "settings", "models"), buildJsonObject { put("deadlines", runtimeResetDeadlines()) })
+                        edited = null
+                        data.refresh()
                     }
                 })
             }

@@ -76,18 +76,16 @@ internal fun KnowledgeMcpScreen(api: ReiApi, onBack: () -> Unit) {
     }
     val writes = rememberWrites()
     val context = LocalContext.current
-    var creating by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<KnowledgeToken?>(null) }
-    var revoking by remember { mutableStateOf<KnowledgeToken?>(null) }
-    var secret by remember { mutableStateOf<String?>(null) }
+    var draft by rememberSettingsState<TokenDraft?>("knowledge.tokens.draft") { null }
+    var revoking by rememberSettingsState<KnowledgeToken?>("knowledge.tokens.revoking") { null }
+    // The server shows a new token once. It stays here until you press Done, through a rotation too.
+    var secret by rememberSettingsState<String?>("knowledge.tokens.secret") { null }
     val data = loaded.value
-    LaunchedEffect(api) { if (loaded.value != null && !loaded.loading) loaded.reload() }
-    val modal = creating || editing != null || revoking != null
     SubScreen(stringResource(R.string.settings_page_knowledge_mcp), onBack, busy = loaded.loading || writes.busy,
         error = loaded.error, onRetry = loaded::reload) {
         FormButton(stringResource(R.string.settings_mcp_new), enabled = !writes.busy && data != null, onClick = {
             writes.error = null
-            creating = true
+            draft = TokenDraft(null)
         })
         if (data != null) {
             SettingsGroup {
@@ -109,27 +107,26 @@ internal fun KnowledgeMcpScreen(api: ReiApi, onBack: () -> Unit) {
                         token.prefix,
                     ).joinToString("\n"), onClick = if (writes.busy) null else ({
                         writes.error = null
-                        editing = token
+                        draft = TokenDraft(token)
                     }), dividerBelow = index != data.tokens.lastIndex, trailing = { SettingsChevron() })
                 }
             }
         }
     }
-    if (modal && revoking == null) key(editing?.id) {
-        val token = editing
-        KnowledgeTokenEditor(api, token, writes.busy, writes.error?.asString(),
-            onClose = { creating = false; editing = null },
+    draft?.let { current ->
+        val token = current.token
+        KnowledgeTokenEditor(api, current, { draft = it }, writes.busy, writes.error?.asString(),
+            onClose = { draft = null },
             onRemove = if (token == null) null else ({
-                editing = null
+                draft = null
                 writes.error = null
                 revoking = token
             }),
-            onSave = { name, access, folders, enabled ->
-                val body = knowledgeTokenBody(name, access, folders, enabled.takeIf { token != null },
-                    token == null || folders != token.folders.map { it.id }.toSet())
+            onSave = {
+                val body = knowledgeTokenBody(current.name, current.access, current.folders, current.enabled.takeIf { token != null },
+                    token == null || current.folders != token.folders.map { it.id }.toSet())
                 writes.run({
-                    creating = false
-                    editing = null
+                    draft = null
                     loaded.reload()
                 }) {
                     if (token == null) secret = api.request("POST", tokenPath, body, oneShot = true).string("secret")
@@ -153,25 +150,31 @@ internal fun KnowledgeMcpScreen(api: ReiApi, onBack: () -> Unit) {
     }
 }
 
+/** The open token editor: [token] is null for a new one. */
+private data class TokenDraft(
+    val token: KnowledgeToken?,
+    val name: String = token?.name.orEmpty(),
+    val access: Set<String> = token?.allowed.orEmpty(),
+    val folders: Set<String> = token?.folders.orEmpty().map { it.id }.toSet(),
+    val enabled: Boolean = token?.enabled ?: true,
+    val picking: Boolean = false,
+)
+
 @Composable
 private fun KnowledgeTokenEditor(
-    api: ReiApi, token: KnowledgeToken?, busy: Boolean, error: String?, onClose: () -> Unit,
-    onRemove: (() -> Unit)?, onSave: (String, Set<String>, Set<String>, Boolean) -> Unit,
+    api: ReiApi, draft: TokenDraft, onChange: (TokenDraft) -> Unit, busy: Boolean, error: String?, onClose: () -> Unit,
+    onRemove: (() -> Unit)?, onSave: () -> Unit,
 ) {
-    var name by remember { mutableStateOf(token?.name.orEmpty()) }
-    var access by remember { mutableStateOf(token?.allowed.orEmpty()) }
-    var folders by remember { mutableStateOf(token?.folders.orEmpty().map { it.id }.toSet()) }
-    var enabled by remember { mutableStateOf(token?.enabled ?: true) }
-    var picking by remember { mutableStateOf(false) }
+    val (token, name, access, folders, enabled, picking) = draft
     ReiSheet(onDismiss = { if (!busy) onClose() }, title = stringResource(if (token == null) R.string.settings_mcp_new else R.string.settings_mcp_edit)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            ReiTextField(name, { name = it }, stringResource(R.string.settings_mcp_name), enabled = !busy)
-            if (token != null) SettingsSwitchRow(stringResource(R.string.settings_tfa_enabled), enabled, { enabled = it }, enabled = !busy)
+            ReiTextField(name, { onChange(draft.copy(name = it)) }, stringResource(R.string.settings_mcp_name), enabled = !busy)
+            if (token != null) SettingsSwitchRow(stringResource(R.string.settings_tfa_enabled), enabled, { onChange(draft.copy(enabled = it)) }, enabled = !busy)
             SettingsGroup(title = stringResource(R.string.settings_page_permissions)) {
                 permissions.forEach { (permission, label) ->
                     SettingsSwitchRow(stringResource(label), permission in access, { selected ->
-                        access = if (selected) access + permission else access - permission
+                        onChange(draft.copy(access = if (selected) access + permission else access - permission))
                     }, enabled = !busy)
                 }
             }
@@ -179,19 +182,19 @@ private fun KnowledgeTokenEditor(
                 SettingsRow(stringResource(R.string.agents_choose_folders),
                     summary = if (folders.isEmpty()) stringResource(R.string.settings_mcp_no_folders)
                         else stringResource(R.string.settings_mcp_folder_count, folders.size),
-                    onClick = if (busy) null else ({ picking = true }), trailing = { SettingsChevron() })
+                    onClick = if (busy) null else ({ onChange(draft.copy(picking = true)) }), trailing = { SettingsChevron() })
                 token?.folders.orEmpty().filter { !it.live && it.id in folders }.forEach { folder ->
                     SettingsRow(folder.label, summary = stringResource(R.string.settings_mcp_remove_unavailable),
-                        onClick = if (busy) null else ({ folders = folders - folder.id }))
+                        onClick = if (busy) null else ({ onChange(draft.copy(folders = folders - folder.id)) }))
                 }
             }
             error?.let { StatusBanner(it, kind = StatusKind.Error) }
             FormButton(stringResource(if (token == null) R.string.settings_mcp_create else R.string.common_save),
                 enabled = !busy && name.trim().isNotEmpty() && name.trim().codePointCount(0, name.trim().length) <= 80,
-                onClick = { onSave(name, access, folders, enabled) })
+                onClick = onSave)
             if (onRemove != null) FormButton(stringResource(R.string.settings_mcp_revoke), primary = false, enabled = !busy, onClick = onRemove)
             FormButton(stringResource(R.string.common_cancel), primary = false, enabled = !busy, onClick = onClose)
         }
     }
-    if (picking) KnowledgeScopePicker(api, folders, { folders = it }, { picking = false })
+    if (picking) KnowledgeScopePicker(api, folders, { onChange(draft.copy(folders = it)) }, { onChange(draft.copy(picking = false)) })
 }

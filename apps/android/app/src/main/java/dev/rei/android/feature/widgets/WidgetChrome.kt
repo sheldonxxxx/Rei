@@ -48,18 +48,20 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.withContext
 
 /**
- * Runs [load] initially and re-runs it whenever [WidgetUpdater.revision] advances, so updates received
+ * Runs [load] initially and re-runs it whenever the [WidgetUpdater.revision] of this [kind] advances, so updates received
  * while a Glance `AppWidgetSession` is still active immediately recompose fresh data instead of showing
  * stale values captured outside `provideContent`.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal suspend fun <T> GlanceAppWidget.provideReactiveWidgetContent(
+    kind: WidgetKind,
     load: suspend () -> T,
     content: @GlanceComposable @Composable (T) -> Unit,
 ) {
-    val startRevision = WidgetUpdater.revision.value
+    val revision = WidgetUpdater.revision(kind)
+    val startRevision = revision.value
     val initial = withContext(Dispatchers.IO) { load() }
-    val updates = WidgetUpdater.revision
+    val updates = revision
         .filter { it != startRevision }
         .mapLatest { withContext(Dispatchers.IO) { load() } }
     provideContent {

@@ -190,7 +190,9 @@ fun FileViewerContent(
         if (trashed) StatusBanner(stringResource(R.string.viewer_in_trash), modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         if (state.detail != null && !state.isLatest) {
             StatusBanner(
-                stringResource(R.string.viewer_old_version, state.shown?.number ?: 0, state.detail.versions.size),
+                // Without the server, the number of an older kept version is not known.
+                state.shown?.number?.takeIf { it > 0 }?.let { stringResource(R.string.viewer_old_version, it, state.detail.versions.size) }
+                    ?: stringResource(R.string.viewer_old_version_kept),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 actionLabel = stringResource(R.string.viewer_show_latest),
                 onAction = onShowLatest,

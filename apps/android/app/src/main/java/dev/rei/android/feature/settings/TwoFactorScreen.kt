@@ -48,10 +48,10 @@ fun TwoFactorScreen(api: ReiApi, onBack: () -> Unit) {
     val context = LocalContext.current
     val writes = rememberWrites()
     val state = rememberResource("twoFactor", api) { api.authState().totpEnabled }
-    var editing by remember { mutableStateOf(false) }
-    var password by remember { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    var enrol by remember { mutableStateOf<Pair<String, String>?>(null) } // otpauth URI to secret
+    var editing by rememberSettingsState("twoFactor.editing") { false }
+    var password by rememberSettingsState("twoFactor.password") { "" }
+    var code by rememberSettingsState("twoFactor.code") { "" }
+    var enrol by rememberSettingsState<Pair<String, String>?>("twoFactor.enrol") { null } // otpauth URI to secret
     val enabled = state.value
     // The authenticator key is on screen only while enrolling: keep it out of screenshots and the recent-apps thumbnail.
     SecureWindow(enabled = enrol != null)

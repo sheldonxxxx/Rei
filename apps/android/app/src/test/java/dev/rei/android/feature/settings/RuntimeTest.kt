@@ -134,6 +134,16 @@ class RuntimeTest {
     @Test
     fun resetUsesServerDefaultsAndStockDeadlines() {
         assertEquals(behaviorJson["defaults"], runtimeResetBehavior(behavior))
-        assertEquals(JsonPrimitive(600000L), runtimeResetDeadlines()["totalMs"])
+        assertEquals(JsonPrimitive(7_200_000L), runtimeResetDeadlines()["totalMs"])
+    }
+
+    /** Reset and the "default" hints use a copy of the server's own defaults; this keeps the two the same. */
+    @Test
+    fun theDefaultTimeoutsAreTheServers() {
+        // Unit tests run from apps/android/app, three folders below the repository root.
+        val source = java.io.File("../../../packages/protocol/src/api.ts").readText()
+        val line = Regex("DEFAULT_MODEL_DEADLINES = \\{([^}]*)}").find(source)!!.groupValues[1]
+        val server = Regex("(\\w+): ([\\d_]+)").findAll(line).associate { it.groupValues[1] to it.groupValues[2].replace("_", "").toLong() }
+        assertEquals(server, DefaultDeadlines)
     }
 }

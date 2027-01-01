@@ -46,6 +46,7 @@ import dev.rei.android.feature.knowledge.KnowledgePageScreen
 import dev.rei.android.feature.knowledge.KnowledgeScreen
 import dev.rei.android.feature.knowledge.NewPageTarget
 import dev.rei.android.feature.library.LibraryScreen
+import dev.rei.android.feature.settings.SettingsPaneOwner
 import dev.rei.android.feature.spaces.SpaceDetailScreen
 import dev.rei.android.feature.spaces.SpacesScreen
 import dev.rei.android.feature.settings.AppearanceScreen
@@ -446,13 +447,15 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                                 LocalSuppressShellBanners provides bothExpanded,
                             ) {
                                 key(page) {
-                                    SettingsDetailContent(
-                                        page = page,
-                                        env = env,
-                                        nav = nav,
-                                        onBack = { scope.launch { navigator.navigateBack() } },
-                                        onOpenPage = { target -> scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, target) } },
-                                    )
+                                    SettingsPaneOwner(page.name) {
+                                        SettingsDetailContent(
+                                            page = page,
+                                            env = env,
+                                            nav = nav,
+                                            onBack = { scope.launch { navigator.navigateBack() } },
+                                            onOpenPage = { target -> scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, target) } },
+                                        )
+                                    }
                                 }
                             }
                         }

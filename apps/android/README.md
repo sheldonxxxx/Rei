@@ -111,7 +111,7 @@ tools/release-apk.sh 0.2.0 https://github.com/<owner>/Rei/releases/latest/downlo
 
 The script takes the version (`X.Y.Z`, without a `v`) and the feed address. It then:
 
-1. Derives `versionCode` as `major × 10000 + minor × 100 + patch` and rejects a version whose minor or patch is 100 or more.
+1. Derives `versionCode` with `tools/version-code.sh` as `(major × 10000 + minor × 100 + patch) × 100 + stage` and rejects a version whose minor or patch is 100 or more. The stage is 99 for a final release and lower for a pre-release (`-rc.N` is 60 + N, `-beta.N` 30 + N, `-alpha.N` N, with N up to 29), so an app installed from a pre-release is offered the next one and the final release.
 2. Runs `./gradlew assembleRelease` with `-PreiVersionCode`, `-PreiVersionName` and `-PreiUpdateFeedUrl`.
 3. Aligns the unsigned APK with `zipalign` and signs it with `apksigner` from the newest installed SDK Build-Tools (36 or newer), aligning to 16 KiB pages (`zipalign -P 16`) for Android 15+ devices and using the v2 and v3 schemes.
 4. Runs `apksigner verify`, and fails unless both schemes verify.

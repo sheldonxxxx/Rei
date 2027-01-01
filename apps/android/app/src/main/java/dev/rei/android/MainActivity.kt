@@ -47,7 +47,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            model.handleLaunchIntent(intent)
+            // From the recent apps list Android starts Rei with the intent it last had, which was already acted on.
+            if (!intent.isFromRecents) model.handleLaunchIntent(intent)
             container.updateManager.checkAtLaunch()
         }
         // Hold the splash until the saved sign-in has been checked, so the connect screen never flashes before the chat.
@@ -114,3 +115,6 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 }
+
+/** True when the system repeats an old intent because the app was opened from the recent apps list. */
+internal val Intent.isFromRecents: Boolean get() = flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0

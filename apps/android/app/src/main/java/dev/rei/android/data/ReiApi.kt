@@ -113,6 +113,9 @@ class ReiApi(
         request("POST", listOf("api", "auth", "logout"))
     }
 
+    /** Every chat, home chats included, as the live stream's first answer has them. [sessions] gives one page without home chats. */
+    suspend fun allSessions(): List<Session> = request("GET", listOf("api", "sessions")).objects("sessions").map { it.session() }
+
     suspend fun sessions(before: String? = null, agentId: String? = null): SessionsPage {
         val query = buildMap {
             put("paged", "1")

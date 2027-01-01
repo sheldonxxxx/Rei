@@ -130,7 +130,7 @@ fun PermissionsScreen(api: ReiApi, onOpenSandbox: () -> Unit, onBack: () -> Unit
 private fun PermissionsMain(api: ReiApi, onBack: () -> Unit, onSandbox: () -> Unit) {
     val writes = rememberWrites()
     val data = rememberResource("permissions.list", api) { loadPermissions(api) }
-    var revoking by remember { mutableStateOf<GrantItem?>(null) }
+    var revoking by rememberSettingsState<GrantItem?>("permissions.revoking") { null }
     SubScreen(stringResource(R.string.settings_page_permissions), onBack, busy = writes.busy || data.loading, error = writes.error ?: data.error, onRetry = data::reload) {
         val loaded = data.value
         if (loaded != null) {
@@ -211,11 +211,11 @@ fun SandboxNetworkScreen(api: ReiApi, onBack: () -> Unit) {
         val body = api.request("GET", listOf("api", "settings", "sandbox-network")).decodeApi<SandboxNetworkSettings>()
         body.whitelist to body.defaults
     }
-    var entries by remember(settings.value) { mutableStateOf(settings.value?.first) }
-    var draft by remember { mutableStateOf("") }
+    var entries by rememberSettingsState<List<String>?>("permissions.sandbox.entries") { null }
+    var draft by rememberSettingsState("permissions.sandbox.draft") { "" }
     var problem by remember { mutableStateOf<UiText?>(null) }
     var saved by remember { mutableStateOf(false) }
-    val current = entries
+    val current = entries ?: settings.value?.first
     val dirty = current != null && current != settings.value?.first
     SubScreen(stringResource(R.string.settings_perm_sandbox_group), onBack, busy = writes.busy || settings.loading, error = writes.error ?: settings.error, onRetry = settings::reload) {
         if (current != null) {
@@ -248,13 +248,16 @@ fun SandboxNetworkScreen(api: ReiApi, onBack: () -> Unit) {
             }
             FormGroup(note = stringResource(if (saved) R.string.settings_perm_sandbox_saved else R.string.settings_perm_sandbox_hint)) {
                 FormButton(stringResource(R.string.settings_perm_sandbox_save), enabled = dirty && !writes.busy, onClick = {
-                    writes.run({ saved = true; settings.reload() }) {
+                    writes.run({ saved = true }) {
                         api.request("PUT", listOf("api", "settings", "sandbox-network"), buildJsonObject { put("whitelist", buildJsonArray { current.forEach { add(it) } }) })
+                        if (settings.refresh()) entries = null
                     }
                 })
                 FormButton(stringResource(R.string.settings_perm_sandbox_restore), primary = false, enabled = !writes.busy && current != settings.value?.second, onClick = {
-                    writes.run({ saved = true; settings.reload() }) {
+                    writes.run({ saved = true }) {
                         api.request("PUT", listOf("api", "settings", "sandbox-network"), buildJsonObject { put("reset", true) })
+                        entries = null
+                        settings.refresh()
                     }
                 })
             }

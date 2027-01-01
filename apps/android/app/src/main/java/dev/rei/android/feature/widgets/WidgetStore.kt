@@ -173,6 +173,8 @@ object WidgetStore {
      * When [wipeLocal] is true, server-scoped widget targets (spaceId, pageId, agentId) are cleared too.
      */
     fun clearAccountData(context: Context, wipeLocal: Boolean) {
+        WidgetAccount.end()
+        WidgetUpdater.cancelRefreshes(context)
         WidgetAvatarBitmap.clearCache()
         CanvasWidgetSnapshotter.clearCache(context)
         val p = prefs(context)

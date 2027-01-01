@@ -27,6 +27,7 @@ import dev.rei.android.ui.components.StatusBanner
 import dev.rei.android.ui.components.StatusKind
 import dev.rei.android.ui.components.copyToClipboard
 
+/** Shows a secret the server gives out only once, so a tap outside or Back does not close it: only its buttons do. */
 @Composable
 internal fun SecretRevealDialog(
     title: String,
@@ -43,8 +44,8 @@ internal fun SecretRevealDialog(
 ) {
     val context = LocalContext.current
     AlertDialog(
-        onDismissRequest = { if (!busy) onDismiss() },
-        properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+        onDismissRequest = {},
+        properties = DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {

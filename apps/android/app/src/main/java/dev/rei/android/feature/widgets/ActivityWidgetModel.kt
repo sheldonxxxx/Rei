@@ -41,6 +41,12 @@ data class WidgetActivitySnapshot(
     val updatedAt: Long = 0L,
 )
 
+private const val SameActivityAgeMs = 5 * 60_000L
+
+/** Whether [next] is worth storing over [saved]: it shows something else, or the age on the widget would be too far behind. */
+internal fun activityChanged(saved: WidgetActivitySnapshot?, next: WidgetActivitySnapshot): Boolean =
+    saved == null || saved.copy(updatedAt = next.updatedAt) != next || next.updatedAt - saved.updatedAt >= SameActivityAgeMs
+
 /**
  * Projects [ActivityFeed] into a compact home-screen snapshot.
  * Ordering strictly prioritizes items needing user attention, then running work, then recent reports.

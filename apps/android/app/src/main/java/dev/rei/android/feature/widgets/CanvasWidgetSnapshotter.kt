@@ -2,6 +2,7 @@ package dev.rei.android.feature.widgets
 
 import android.annotation.SuppressLint
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +11,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.util.SizeF
 import android.view.View
 import android.webkit.CookieManager
@@ -33,7 +35,6 @@ import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -58,7 +59,11 @@ private const val MinViewportHeightDp = 80
 private const val MaxViewportHeightDp = 960
 private const val MaxSnapshotWidthPx = 900
 private const val MaxSnapshotHeightPx = 1800
-private const val MaxCachedViewportsPerSpaceTheme = 4
+/** Pictures kept per Space and theme besides those for the sizes of placed widgets. */
+private const val MaxSpareViewportsPerSpaceTheme = 4
+/** A picture that was just made is not made again for this long, and one size of a Space is redone no more often than every [RenderPauseMs]. */
+private const val SamePictureMs = 5 * 60_000L
+private const val RenderPauseMs = 15_000L
 private const val CardLightColor = 0xFFFFFEFC.toInt()
 private const val CardDarkColor = 0xFF302C29.toInt()
 private const val LocalRenderTimeoutMs = 4_000L
@@ -124,6 +129,41 @@ internal fun selectAspectCompatibleSnapshotName(
         .minWithOrNull(compareBy<Triple<String, Float, Long>> { it.second }.thenByDescending { it.third })
         ?.first
 }
+
+/**
+ * Pure JVM helper: which pictures of one Space and theme to delete, from [names] newest first. The sizes [inUse] are kept
+ * however many there are: deleting one would have its widget make it again, which would delete another.
+ */
+internal fun snapshotsToDrop(names: List<String>, inUse: Set<String>): List<String> = names
+    .filter { name -> ViewportSuffixRegex.find(name)?.let { "${it.groupValues[1]}x${it.groupValues[2]}" } !in inUse }
+    .drop(MaxSpareViewportsPerSpaceTheme)
+
+/** Every size the launcher reports for a placed widget: upright and sideways, and both screens of a foldable. */
+private fun reportedCanvasViewports(context: Context, appWidgetId: Int): Set<CanvasViewportDp> {
+    val options = runCatching { AppWidgetManager.getInstance(context).getAppWidgetOptions(appWidgetId) }.getOrNull() ?: return emptySet()
+    val sizes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        runCatching {
+            @Suppress("DEPRECATION")
+            options.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+        }.getOrNull().orEmpty().map { it.width to it.height }
+    } else {
+        emptyList()
+    }
+    fun option(name: String) = options.getInt(name, 0).toFloat()
+    val minMax = listOf(
+        option(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH) to option(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT),
+        option(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH) to option(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
+    )
+    return (sizes + minMax).filter { (w, h) -> w > 0f && h > 0f }.mapTo(LinkedHashSet()) { (w, h) -> canvasBodyViewportDp(w, h) }
+}
+
+/** The picture sizes that placed widgets of [spaceId] show. */
+private fun canvasViewportsInUse(context: Context, spaceId: String): Set<String> = runCatching {
+    AppWidgetManager.getInstance(context)
+        .getAppWidgetIds(ComponentName(context, PinnedSpaceWidgetReceiver::class.java))
+        .filter { WidgetStore.loadSpaceConfig(context, it)?.spaceId == spaceId }
+        .flatMapTo(HashSet()) { id -> reportedCanvasViewports(context, id).map { it.key } }
+}.getOrDefault(emptySet())
 
 /** Reads the placed widget's real dimensions from `AppWidgetManager` options. */
 fun resolveWidgetCanvasViewport(context: Context, appWidgetId: Int): CanvasViewportDp {
@@ -268,7 +308,13 @@ fun isSystemDarkTheme(context: Context): Boolean {
  */
 object CanvasWidgetSnapshotter {
     private val renderMutex = Mutex()
-    private val inFlightKeys = ConcurrentHashMap.newKeySet<String>()
+
+    private class Wanted(val detail: SpaceDetail, val viewport: CanvasViewportDp, val fingerprint: String, val account: Long)
+    private class Made(val fingerprint: String, val at: Long)
+    /** The newest picture asked for, per Space and size; guarded by itself, with [running] and [made]. */
+    private val wanted = HashMap<String, Wanted>()
+    private val running = HashSet<String>()
+    private val made = HashMap<String, Made>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun cacheDir(context: Context): File =
@@ -351,27 +397,44 @@ object CanvasWidgetSnapshotter {
     }
 
     fun clearCache(context: Context) {
+        synchronized(wanted) {
+            wanted.clear()
+            made.clear()
+        }
         val dir = cacheDir(context)
         if (!dir.isDirectory) return
         runCatching { dir.listFiles()?.forEach { it.delete() } }
     }
 
     /**
-     * Schedules an asynchronous background render of [detail] at [viewport] (deduplicated per
-     * `(spaceId, viewport, fingerprint)`), refreshing placed `PinnedSpaceWidget`s once finished.
+     * Schedules a background render of [detail] at [viewport] and refreshes the placed `PinnedSpaceWidget`s once it is
+     * there. Widgets ask on every redraw, and a finished picture causes a redraw, so each size is rendered one at a time, no
+     * more often than every [RenderPauseMs], and not again for the same content within [SamePictureMs].
      */
     fun ensureRenderedAsync(context: Context, detail: SpaceDetail, viewport: CanvasViewportDp) {
         if (detail.space.viewKind != SpaceViewKind.Canvas || detail.canvasHtml.isNullOrBlank()) return
         val app = context.applicationContext
-        val fp = canvasSnapshotFingerprint(detail)
-        val dedupeKey = "${detail.space.id}:${viewport.key}:$fp"
-        if (!inFlightKeys.add(dedupeKey)) return
+        val key = "${detail.space.id}:${viewport.key}"
+        val next = Wanted(detail, viewport, canvasSnapshotFingerprint(detail), WidgetAccount.current())
+        synchronized(wanted) {
+            val last = made[key]
+            if (last != null && last.fingerprint == next.fingerprint && SystemClock.elapsedRealtime() - last.at < SamePictureMs) return
+            wanted[key] = next
+            if (!running.add(key)) return
+        }
         scope.launch {
             try {
-                val rendered = renderAndCache(app, detail, viewport, renderBothThemes = true)
-                if (rendered) WidgetUpdater.refreshSpacesAsync(app)
+                while (true) {
+                    val since = synchronized(wanted) { made[key]?.at }
+                    if (since != null) delay((since + RenderPauseMs - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                    val now = synchronized(wanted) {
+                        wanted.remove(key).also { if (it == null) running.remove(key) else made[key] = Made(it.fingerprint, SystemClock.elapsedRealtime()) }
+                    } ?: return@launch
+                    val rendered = renderAndCache(app, now.detail, now.viewport, renderBothThemes = true, account = now.account)
+                    if (rendered) WidgetUpdater.refreshSpacesAsync(app)
+                }
             } finally {
-                inFlightKeys.remove(dedupeKey)
+                synchronized(wanted) { running.remove(key) }
             }
         }
     }
@@ -385,6 +448,7 @@ object CanvasWidgetSnapshotter {
         detail: SpaceDetail,
         viewport: CanvasViewportDp,
         renderBothThemes: Boolean = true,
+        account: Long = WidgetAccount.current(),
     ): Boolean {
         if (detail.space.viewKind != SpaceViewKind.Canvas || detail.canvasHtml.isNullOrBlank()) return false
         val app = context.applicationContext
@@ -402,7 +466,9 @@ object CanvasWidgetSnapshotter {
                 val bitmap = renderSingleTheme(app, detail, viewport, dark)
                 if (bitmap != null) {
                     val saved = withContext(Dispatchers.IO) {
-                        writeSnapshotPng(app, detail.space.id, dark, viewport, fingerprint, bitmap)
+                        var written = false
+                        WidgetAccount.write(account) { written = writeSnapshotPng(app, detail.space.id, dark, viewport, fingerprint, bitmap) }
+                        written
                     }
                     bitmap.recycle()
                     if (saved) wroteAny = true
@@ -440,12 +506,13 @@ object CanvasWidgetSnapshotter {
             f.isFile && f.name.startsWith(sameViewportPrefix) && f.name.endsWith(".png") && f.name != target.name
         }?.forEach { it.delete() }
 
-        // Keep at most the 4 most recent viewports per (spaceId, scheme).
+        // Keep the sizes that placed widgets show, and a few more for a resize back.
         val spaceThemePrefix = "${safeId(spaceId)}_${schemeName(darkTheme)}_"
         val siblings = dir.listFiles { f ->
             f.isFile && f.name.startsWith(spaceThemePrefix) && f.name.endsWith(".png")
         }.orEmpty().sortedByDescending { it.lastModified() }
-        siblings.drop(MaxCachedViewportsPerSpaceTheme).forEach { it.delete() }
+        val drop = snapshotsToDrop(siblings.map { it.name }, canvasViewportsInUse(context, spaceId)).toSet()
+        siblings.filter { it.name in drop }.forEach { it.delete() }
         true
     }.getOrDefault(false)
 

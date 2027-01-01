@@ -67,6 +67,8 @@ data class KnowledgeUiState(
     val expanded: Set<String> = emptySet(),
     /** Tags by page id, filled lazily for the rows that scroll into view (the tree carries none). */
     val tags: Map<String, List<String>> = emptyMap(),
+    /** Goes up with every load, so the rows on screen look at their tags again. */
+    val loads: Int = 0,
     val loaded: Boolean = false,
     val refreshing: Boolean = false,
     val loadFailed: Boolean = false,
@@ -129,7 +131,11 @@ class KnowledgeViewModel(
     private val facets = MutableStateFlow(Pair(initialTab, initialTags))
     private var load: Job? = null
     private var api: ReiApi? = null
+    /** Counts reloads. Only the newest one may change what is shown: an older answer can arrive later. */
+    private var turn = 0
     private val pending = HashSet<String>()
+    /** The page's change time its shown tags belong to, by page id. */
+    private val tagStamps = HashMap<String, Long>()
     private val gate = Semaphore(3)
 
     init {
@@ -138,6 +144,7 @@ class KnowledgeViewModel(
                 Triple(api, text, facets)
             }.collectLatest { (api, text, facets) ->
                 this@KnowledgeViewModel.api = api
+                load?.cancel()
                 if (api != null) reload(api, text, facets.first, facets.second, refreshing = false)
             }
         }
@@ -192,7 +199,11 @@ class KnowledgeViewModel(
     fun retry() = refresh()
 
     private suspend fun reload(api: ReiApi, text: String, tab: KnowledgeTab, tags: List<String>, refreshing: Boolean) {
-        mutable.update { it.copy(refreshing = refreshing, error = null, loadFailed = false) }
+        val mine = ++turn
+        fun show(change: (KnowledgeUiState) -> KnowledgeUiState) {
+            if (mine == turn) mutable.update(change)
+        }
+        show { it.copy(refreshing = refreshing, error = null, loadFailed = false) }
         val searching = text.isNotBlank() || tags.isNotEmpty()
         if (session.state.value.offline) {
             when {
@@ -200,12 +211,12 @@ class KnowledgeViewModel(
                     val hits = withContext(Dispatchers.IO) {
                         offlineStore?.searchCachedKnowledge(text.trim(), tags).orEmpty()
                     }
-                    mutable.update {
+                    show {
                         it.copy(hits = hits, loaded = true, refreshing = false, loadFailed = false, error = null)
                     }
                 }
                 tab == KnowledgeTab.Trash -> {
-                    mutable.update {
+                    show {
                         it.copy(
                             trash = emptyList(),
                             loaded = true,
@@ -217,10 +228,11 @@ class KnowledgeViewModel(
                 }
                 else -> {
                     val cached = loadCachedTreeAndTags()
-                    mutable.update { old ->
+                    show { old ->
                         val tree = cached?.first ?: old.tree
                         old.copy(
                             tree = tree,
+                            loads = old.loads + 1,
                             allTags = cached?.second ?: old.allTags,
                             loaded = true,
                             refreshing = false,
@@ -236,20 +248,20 @@ class KnowledgeViewModel(
             when {
                 searching -> {
                     val hits = api.searchKnowledge(text.trim(), tags)
-                    mutable.update { it.copy(hits = hits, loaded = true, refreshing = false) }
+                    show { it.copy(hits = hits, loaded = true, refreshing = false) }
                 }
                 tab == KnowledgeTab.Trash -> {
                     val trash = api.knowledgeTrash()
-                    mutable.update { it.copy(trash = trash, loaded = true, refreshing = false) }
+                    show { it.copy(trash = trash, loaded = true, refreshing = false) }
                 }
                 else -> {
                     val tree = api.knowledgeTree()
                     withContext(Dispatchers.IO) { offlineStore?.cacheKnowledgeTree(tree) }
-                    mutable.update { it.copy(tree = tree, loaded = true, refreshing = false) }
+                    show { it.copy(tree = tree, loaded = true, refreshing = false, loads = it.loads + 1) }
                 }
             }
             if (mutable.value.allTags.isEmpty() || refreshing) {
-                suspendRunCatching { api.knowledgeTags() }.onSuccess { all -> mutable.update { it.copy(allTags = all) } }
+                suspendRunCatching { api.knowledgeTags() }.onSuccess { all -> show { it.copy(allTags = all) } }
             }
         } catch (failure: CancellationException) {
             throw failure
@@ -259,12 +271,12 @@ class KnowledgeViewModel(
                     offlineStore?.searchCachedKnowledge(text.trim(), tags).orEmpty()
                 }
                 if (hits.isNotEmpty()) {
-                    mutable.update { it.copy(hits = hits, loaded = true, refreshing = false, loadFailed = false, error = null) }
+                    show { it.copy(hits = hits, loaded = true, refreshing = false, loadFailed = false, error = null) }
                     return
                 }
             }
             val cached = loadCachedTreeAndTags()
-            mutable.update { old ->
+            show { old ->
                 val tree = if (old.tree.isEmpty()) cached?.first.orEmpty() else old.tree
                 old.copy(
                     tree = tree,
@@ -301,20 +313,28 @@ class KnowledgeViewModel(
             }
         }
 
-    /** Fetches a row's tags the first time it is shown; checks the local cache first and skips network while offline. */
-    fun ensureTags(id: String) {
-        if (id in mutable.value.tags || !pending.add(id)) return
+    /**
+     * Brings a shown row's tags up to date: from the page kept on the phone when that is the version in the list or holds your
+     * unsent edit, otherwise from the server, once for each version. Offline, the kept page is all there is.
+     */
+    fun ensureTags(node: KnowledgeNode) {
+        val id = node.id
+        if (!pending.add(id)) return
+        fun show(tags: List<String>) {
+            tagStamps[id] = node.updatedAt
+            mutable.update { if (it.tags[id] == tags) it else it.copy(tags = it.tags + (id to tags)) }
+        }
         viewModelScope.launch {
             try {
-                val cachedTags = withContext(Dispatchers.IO) { offlineStore?.knowledgeBody(id)?.tags }
-                if (cachedTags != null) {
-                    mutable.update { it.copy(tags = it.tags + (id to cachedTags)) }
+                val offline = session.state.value.offline
+                val kept = withContext(Dispatchers.IO) { offlineStore?.knowledgeBody(id) }
+                if (kept != null && (kept.localDirty || offline || kept.nodeUpdatedAt >= node.updatedAt)) {
+                    show(kept.tags)
                     return@launch
                 }
+                if (offline || tagStamps[id] == node.updatedAt) return@launch
                 val activeApi = api ?: return@launch
-                if (session.state.value.offline) return@launch
-                val tags = gate.withPermit { activeApi.knowledgePage(id).tags }
-                mutable.update { it.copy(tags = it.tags + (id to tags)) }
+                show(gate.withPermit { activeApi.knowledgePage(id).tags })
             } catch (failure: CancellationException) {
                 throw failure
             } catch (_: Exception) {

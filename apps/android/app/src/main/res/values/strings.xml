@@ -2291,8 +2291,12 @@
     <string name="chat_offline_uncached_title">Not available offline</string>
     <string name="chat_offline_uncached_body">Open this chat when you’re back online to cache it on this phone.</string>
     <string name="knowledge_page_err_offline_uncached">This page isn’t cached on this phone yet. Reconnect to open it.</string>
+    <string name="viewer_old_version_kept">This is an older version, kept on this phone.</string>
     <string name="viewer_err_offline_uncached">This file isn’t cached on this phone yet. Reconnect to open it.</string>
     <string name="spaces_offline_uncached">This Space isn’t cached on this phone yet. Reconnect to open it.</string>
+    <string name="space_detail_saved_copy">Showing the copy saved on this phone, read-only. %1$s</string>
+    <string name="space_detail_not_refreshed">This Space may be out of date. %1$s</string>
+    <string name="space_detail_gone">This Space was deleted or is in Trash.</string>
     <string name="space_detail_offline_read_only">Offline · Read-only copy from cache.</string>
     <string name="settings_offline_mode">Offline mode</string>
     <string name="settings_offline_device">Offline · %1$s</string>

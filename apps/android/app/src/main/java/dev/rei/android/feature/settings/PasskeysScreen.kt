@@ -53,15 +53,16 @@ fun PasskeysScreen(api: ReiApi, onBack: () -> Unit) {
     val writes = rememberWrites()
     val keys = rememberResource("passkeys.list", api) { api.request("GET", passkeyPath).objects("passkeys").map { it.decodeApi<ApiPasskey>() }.map { SavedPasskey(it.id, it.label) } }
     val https = api.serverUrl.startsWith("https://")
-    var adding by remember { mutableStateOf(false) }
-    var sheet by remember { mutableStateOf<SavedPasskey?>(null) }
-    var renaming by remember { mutableStateOf<SavedPasskey?>(null) }
-    var removing by remember { mutableStateOf<SavedPasskey?>(null) }
+    var adding by rememberSettingsState("passkeys.adding") { false }
+    var draft by rememberSettingsState("passkeys.draft") { NewPasskey() }
+    var sheet by rememberSettingsState<SavedPasskey?>("passkeys.sheet") { null }
+    var renaming by rememberSettingsState<TextEdit<SavedPasskey>?>("passkeys.renaming") { null }
+    var removing by rememberSettingsState<SavedPasskey?>("passkeys.removing") { null }
 
     SubScreen(
         stringResource(R.string.settings_page_passkeys), onBack,
         busy = writes.busy || keys.loading,
-        error = writes.error ?: keys.error,
+        error = writes.error.takeIf { renaming == null } ?: keys.error,
         onRetry = keys::reload,
         actions = { ReiIconButton(ReiIcons.Plus, stringResource(R.string.settings_passkeys_add), { adding = true }, enabled = !writes.busy && activity != null && https) },
     ) {
@@ -79,14 +80,17 @@ fun PasskeysScreen(api: ReiApi, onBack: () -> Unit) {
     }
     sheet?.let { key ->
         ReiSheet(onDismiss = { sheet = null }, title = key.label) {
-            SettingsRow(stringResource(R.string.drawer_chat_rename), icon = ReiIcons.Edit, onClick = { sheet = null; renaming = key })
+            SettingsRow(stringResource(R.string.drawer_chat_rename), icon = ReiIcons.Edit, onClick = { sheet = null; writes.error = null; renaming = TextEdit(key, key.label) })
             SettingsRow(stringResource(R.string.settings_passkeys_remove), icon = ReiIcons.Trash, destructive = true, onClick = { sheet = null; removing = key })
         }
     }
     if (adding && activity != null) {
-        NewPasskeyDialog(onDismiss = { adding = false }) { label, password ->
+        NewPasskeyDialog(
+            draft, { draft = it }, onDismiss = { adding = false; draft = NewPasskey() },
+        ) { label, password ->
             adding = false
-            writes.run(keys::reload) {
+            draft = NewPasskey(label = label)
+            writes.run({ draft = NewPasskey(); keys.reload() }) {
                 try {
                     registerPasskey(activity, api, password, label)
                 } catch (failure: Exception) {
@@ -96,13 +100,15 @@ fun PasskeysScreen(api: ReiApi, onBack: () -> Unit) {
             }
         }
     }
-    renaming?.let { key ->
+    renaming?.let { edit ->
+        val key = edit.target
         TextEditDialog(
-            title = stringResource(R.string.settings_passkeys_rename_title), label = stringResource(R.string.settings_passkeys_name_label), initial = key.label, limit = 60,
-            onDismiss = { renaming = null },
+            title = stringResource(R.string.settings_passkeys_rename_title), label = stringResource(R.string.settings_passkeys_name_label), initial = key.label,
+            value = edit.text, onValueChange = { renaming = edit.copy(text = it) }, limit = 60,
+            busy = writes.busy, error = writes.error?.asString(),
+            onDismiss = { renaming = null; writes.error = null },
             onSave = { label ->
-                renaming = null
-                writes.run(keys::reload) { api.request("PATCH", passkeyPath + key.id, buildJsonObject { put("label", label) }) }
+                writes.run({ renaming = null; keys.reload() }) { api.request("PATCH", passkeyPath + key.id, buildJsonObject { put("label", label) }) }
             },
         )
     }
@@ -118,10 +124,14 @@ fun PasskeysScreen(api: ReiApi, onBack: () -> Unit) {
     }
 }
 
+/** What is typed for a new passkey; a failed try keeps the name, not the password. */
+private data class NewPasskey(val label: String = "", val password: String = "")
+
 @Composable
-private fun NewPasskeyDialog(onDismiss: () -> Unit, onConfirm: (label: String, password: String) -> Unit) {
-    var label by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
+private fun NewPasskeyDialog(
+    draft: NewPasskey, onChange: (NewPasskey) -> Unit, onDismiss: () -> Unit, onConfirm: (label: String, password: String) -> Unit,
+) {
+    val (label, password) = draft
     var showPassword by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -130,9 +140,9 @@ private fun NewPasskeyDialog(onDismiss: () -> Unit, onConfirm: (label: String, p
         title = { Text(stringResource(R.string.settings_passkeys_add)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ReiTextField(label, { label = it.take(60) }, stringResource(R.string.settings_passkeys_name_optional))
+                ReiTextField(label, { onChange(draft.copy(label = it.take(60))) }, stringResource(R.string.settings_passkeys_name_optional))
                 ReiTextField(
-                    password, { password = it }, stringResource(R.string.settings_passkeys_password),
+                    password, { onChange(draft.copy(password = it)) }, stringResource(R.string.settings_passkeys_password),
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                     contentType = ContentType.Password,

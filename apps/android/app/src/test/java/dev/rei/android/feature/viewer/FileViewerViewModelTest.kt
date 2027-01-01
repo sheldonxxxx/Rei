@@ -9,7 +9,10 @@ import dev.rei.android.data.SessionRepository
 import dev.rei.android.data.UndoAction
 import dev.rei.android.data.WorkspaceNotice
 import dev.rei.android.data.WorkspaceRepository
+import dev.rei.android.data.offline.CachedLibraryFile
+import dev.rei.android.data.offline.FakeOfflineReadCache
 import dev.rei.android.di.AppDispatchers
+import dev.rei.android.feature.drive.DriveCache
 import dev.rei.android.ui.ReiStateException
 import dev.rei.android.ui.UiText
 import java.io.ByteArrayOutputStream
@@ -425,6 +428,104 @@ class FileViewerViewModelTest {
             val errState = withTimeout(5_000) { uncached.state.first { it.error != null } }
             assertEquals(UiText.Resource(R.string.viewer_err_offline_uncached), errState.error)
         } finally {
+            scope.cancel()
+        }
+    }
+
+    /** A file with a version 2 and the older 1, as this phone keeps it: only the newest version's details. */
+    private fun keptFile() = CachedLibraryFile(
+        id = "f1", folderId = null, name = "notes.txt", mimeType = "text/plain", sizeBytes = 3, latestVersionId = "v2", favorite = false,
+        trashed = false, updatedAt = 2, localCachePath = null, localCacheVersionId = null, localThumbPath = null,
+    )
+
+    @Test
+    fun anOlderVersionIsNotReplacedByTheNewestWhenTheServerCannotBeAsked() = runBlocking {
+        MockWebServer().use { server ->
+            val down = java.util.concurrent.atomic.AtomicBoolean(true)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    "/api/files/f1" -> if (down.get()) MockResponse().setResponseCode(503) else MockResponse().setBody(videoDetailJson(13))
+                    "/api/files/f1/versions/v1/content" -> MockResponse().setBody("notes")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val (session, workspace) = signedIn(server, scope)
+            val kept = FakeOfflineReadCache().apply { files["f1"] = keptFile() }
+            val cache = DriveCache(temporary.newFolder("drive"))
+            fun open(version: String?) =
+                FileViewerViewModel("f1", version, session, workspace, SavedStateHandle(), dispatchers, null, kept, cache).also { models += it }
+            cache.fileFor("f1", "v2").apply { parentFile?.mkdirs() }.writeText("new")
+
+            // Without a version asked for, the newest is right.
+            val newest = withTimeout(5_000) { open(null).state.first { it.content is ViewerContent.Words } }
+            assertEquals("new", (newest.content as ViewerContent.Words).text)
+            assertTrue(newest.isLatest)
+
+            val vm = open("v1")
+            val missing = withTimeout(5_000) { vm.state.first { it.error != null || it.shown != null } }
+            assertEquals(null, missing.shown)
+
+            // Back online, Try again still opens the version that was asked for.
+            down.set(false)
+            vm.retry()
+            val online = withTimeout(5_000) { vm.state.first { it.content is ViewerContent.Words } }
+            assertEquals("v1", online.shown?.versionId)
+
+            // Once its bytes are on the phone, it opens without the server too, and says that it is an older one.
+            down.set(true)
+            cache.fileFor("f1", "v1").writeText("old")
+            val offline = withTimeout(5_000) { open("v1").state.first { it.content is ViewerContent.Words } }
+            assertEquals("old", (offline.content as ViewerContent.Words).text)
+            assertFalse(offline.isLatest)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aDownloadGoesOnAfterTheViewerIsClosedAndAFailedOneLeavesNoFile() = runBlocking {
+        MockWebServer().use { server ->
+            val release = java.util.concurrent.CountDownLatch(1)
+            val cut = java.util.concurrent.atomic.AtomicBoolean(false)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.path) {
+                    "/api/health" -> MockResponse().setBody("""{"ok":true,"protocolVersion":3,"minClientProtocol":3}""")
+                    "/api/auth/state" -> MockResponse().setBody("""{"setupRequired":false,"signedIn":true,"totpEnabled":false}""")
+                    "/api/files/f1" -> MockResponse().setBody(detailJson())
+                    "/api/files/f1/versions/v1/content" -> {
+                        if (!cut.get()) release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                        MockResponse().setBody("hello world").apply {
+                            if (cut.get()) socketPolicy = okhttp3.mockwebserver.SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val scope = CoroutineScope(SupervisorJob() + mainThread)
+            val (session, workspace) = signedIn(server, scope)
+            val notices = mutableListOf<WorkspaceNotice>()
+            val collect = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { workspace.notices.collect { notices += it } }
+            val vm = FileViewerViewModel("f1", null, session, workspace, SavedStateHandle(), dispatchers, downloadScope = scope).also { models += it }
+            val version = withTimeout(5_000) { vm.state.first { it.shown != null } }.shown!!
+
+            val out = ByteArrayOutputStream()
+            var discarded = 0
+            vm.prepareDownload(version)
+            vm.completeDownload(discard = { discarded++ }) { out }
+            vm.viewModelScope.cancel()
+            release.countDown()
+            withTimeout(5_000) { while (notices.isEmpty()) delay(10) }
+            assertEquals("hello world", out.toString("UTF-8"))
+            assertEquals(0, discarded)
+
+            cut.set(true)
+            vm.prepareDownload(version)
+            vm.completeDownload(discard = { discarded++ }) { ByteArrayOutputStream() }
+            withTimeout(5_000) { while (discarded == 0) delay(10) }
+            assertEquals(1, discarded)
+            collect.cancel()
             scope.cancel()
         }
     }

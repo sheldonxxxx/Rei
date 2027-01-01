@@ -1,12 +1,14 @@
 package dev.rei.android.feature.settings
 
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -75,5 +77,56 @@ class SettingsSupportTest {
         assertNull(changed.value)
         advanceUntilIdle()
         assertEquals("v2", changed.value)
+    }
+
+    @Test
+    fun comingBackToAScreenLoadsItAgainButItsFirstShowingDoesNot() = runTest(dispatcher) {
+        val vm = model()
+        var loads = 0
+        val list = vm.resource("connectors.list", "api") { ++loads }
+        vm.entered("connectors.list")
+        advanceUntilIdle()
+        assertEquals(1, loads)
+
+        // A sub-page was open in between: what it changed must show, and the old list stays until then.
+        vm.entered("connectors.list")
+        assertEquals(1, list.value)
+        advanceUntilIdle()
+        assertEquals(2, list.value)
+    }
+
+    @Test
+    fun whatAWriteReturnedIsNotReplacedByAnOlderAnswer() = runTest(dispatcher) {
+        val vm = model()
+        val slow = CompletableDeferred<String>()
+        val connector = vm.resource("connectors.detail", "c1") { slow.await() }
+        runCurrent()
+        connector.set("allowed everything")
+        assertEquals(false, connector.loading)
+        slow.complete("always ask")
+        advanceUntilIdle()
+        assertEquals("allowed everything", connector.value)
+        // A rotated screen asks for the same slot and gets what was set.
+        assertEquals("allowed everything", vm.resource("connectors.detail", "c1") { "always ask" }.value)
+    }
+
+    @Test
+    fun refreshSaysWhetherTheNewDataArrived() = runTest(dispatcher) {
+        val vm = model()
+        var fail = false
+        val data = vm.resource("runtime.settings", "api") { if (fail) error("offline") else "saved" }
+        advanceUntilIdle()
+        assertEquals(true, data.refresh())
+        fail = true
+        assertEquals(false, data.refresh())
+        assertEquals("saved", data.value)
+    }
+
+    @Test
+    fun anEditOutlivesItsScreenAndKeepsItsOwnSlot() = runTest(dispatcher) {
+        val vm = model()
+        vm.state<String?>("runtime.edited") { null }.value = "typed"
+        assertEquals("typed", vm.state<String?>("runtime.edited") { null }.value)
+        assertNull(vm.state<String?>("models.edited") { null }.value)
     }
 }

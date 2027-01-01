@@ -51,6 +51,7 @@ class ActivityWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         provideReactiveWidgetContent(
+            kind = WidgetKind.Activity,
             load = {
                 if (WidgetStore.isSignedIn(context)) {
                     WidgetStore.loadActivitySnapshot(context) ?: WidgetActivitySnapshot()

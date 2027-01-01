@@ -77,12 +77,12 @@ private fun MemoryList(
     val names = rememberResource("memory.agentNames", api) {
         suspendRunCatching { api.request("GET", listOf("api", "agents")).objects("agents").associate { it.string("id") to it.string("name") } }.getOrDefault(emptyMap())
     }
-    var sheet by remember { mutableStateOf<MemoryEntry?>(null) }
-    var editing by remember { mutableStateOf<MemoryEntry?>(null) }
-    var removing by remember { mutableStateOf<MemoryEntry?>(null) }
-    var adding by remember { mutableStateOf<MemoryDoc?>(null) }
+    var sheet by rememberSettingsState<MemoryEntry?>("memory.sheet") { null }
+    var editing by rememberSettingsState<TextEdit<MemoryEntry>?>("memory.editing") { null }
+    var removing by rememberSettingsState<MemoryEntry?>("memory.removing") { null }
+    var adding by rememberSettingsState<TextEdit<MemoryDoc>?>("memory.adding") { null }
 
-    SubScreen(stringResource(R.string.settings_page_memory), onBack, busy = writes.busy || memory.loading, error = writes.error ?: memory.error, onRetry = memory::reload) {
+    SubScreen(stringResource(R.string.settings_page_memory), onBack, busy = writes.busy || memory.loading, error = writes.error.takeIf { editing == null && adding == null } ?: memory.error, onRetry = memory::reload) {
         SettingsGroup {
             SettingsRow(
                 stringResource(R.string.activity_kind_memory_review), icon = ReiIcons.Activity, summary = stringResource(R.string.settings_memory_review_summary),
@@ -117,7 +117,7 @@ private fun MemoryList(
                 }
                 SettingsRow(
                     stringResource(R.string.settings_memory_add_entry), icon = ReiIcons.Plus,
-                    onClick = { adding = doc },
+                    onClick = { writes.error = null; adding = TextEdit(doc, "") },
                     modifier = androidx.compose.ui.Modifier.androidAddLabel(stringResource(R.string.settings_memory_add_to_group, title)),
                 )
             }
@@ -128,28 +128,32 @@ private fun MemoryList(
     }
     sheet?.let { entry ->
         ReiSheet(onDismiss = { sheet = null }, title = entry.text.take(60)) {
-            SettingsRow(stringResource(R.string.knowledge_page_edit), icon = ReiIcons.Edit, onClick = { sheet = null; editing = entry })
+            SettingsRow(stringResource(R.string.knowledge_page_edit), icon = ReiIcons.Edit, onClick = { sheet = null; writes.error = null; editing = TextEdit(entry, entry.text) })
             SettingsRow(stringResource(R.string.viewer_history), icon = ReiIcons.History, onClick = { sheet = null; onHistory(entry.id) })
             SettingsRow(stringResource(R.string.settings_passkeys_remove), icon = ReiIcons.Trash, destructive = true, onClick = { sheet = null; removing = entry })
         }
     }
-    editing?.let { entry ->
+    editing?.let { edit ->
+        val entry = edit.target
         TextEditDialog(
-            title = stringResource(R.string.settings_memory_edit_title), label = stringResource(R.string.settings_memory_entry_label), initial = entry.text, limit = 500, singleLine = false,
-            onDismiss = { editing = null },
+            title = stringResource(R.string.settings_memory_edit_title), label = stringResource(R.string.settings_memory_entry_label), initial = entry.text,
+            value = edit.text, onValueChange = { editing = edit.copy(text = it) }, limit = 500, singleLine = false,
+            busy = writes.busy, error = writes.error?.asString(),
+            onDismiss = { editing = null; writes.error = null },
             onSave = { text ->
-                editing = null
-                writes.run(memory::reload) { api.request("PATCH", listOf("api", "memory", "lines", entry.id), buildJsonObject { put("text", text) }) }
+                writes.run({ editing = null; memory.reload() }) { api.request("PATCH", listOf("api", "memory", "lines", entry.id), buildJsonObject { put("text", text) }) }
             },
         )
     }
-    adding?.let { doc ->
+    adding?.let { add ->
+        val doc = add.target
         TextEditDialog(
-            title = stringResource(R.string.settings_memory_add_title), label = stringResource(R.string.settings_memory_entry_label), initial = "", limit = 500, singleLine = false, saveLabel = stringResource(R.string.knowledge_page_add),
-            onDismiss = { adding = null },
+            title = stringResource(R.string.settings_memory_add_title), label = stringResource(R.string.settings_memory_entry_label), initial = "",
+            value = add.text, onValueChange = { adding = add.copy(text = it) }, limit = 500, singleLine = false, saveLabel = stringResource(R.string.knowledge_page_add),
+            busy = writes.busy, error = writes.error?.asString(),
+            onDismiss = { adding = null; writes.error = null },
             onSave = { text ->
-                adding = null
-                writes.run(memory::reload) {
+                writes.run({ adding = null; memory.reload() }) {
                     api.request("POST", listOf("api", "memory", "lines"), buildJsonObject {
                         put("doc", if (doc.agentId == null) "profile" else "agent")
                         if (doc.agentId != null) put("agentId", doc.agentId)
