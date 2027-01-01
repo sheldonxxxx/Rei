@@ -48,6 +48,8 @@ const STATUS_WORD: Record<string, string> = {
 /** Why an automatic cancel happened; stored as the note so the card and the agent can say it. */
 export const CANCEL_EXPIRED = "The request expired.";
 export const CANCEL_TIMED_OUT = "Timed out: no input for 15 minutes.";
+/** The same for a window in your own browser, where you may be working without Rei seeing your input. */
+export const CANCEL_TIMED_OUT_DEVICE = "Timed out: no input or new page for an hour.";
 export const CANCEL_CLOSED = "The browser window closed.";
 
 export type ActKind = "navigate" | "click" | "select" | "type";

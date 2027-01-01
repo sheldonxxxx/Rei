@@ -71,15 +71,18 @@ export const BROWSER_NOTE = [
 
 const WAIT_PARAMS = {
   text: opt(
-    str({ description: "Wait for this text to be visible. Choose exactly one of text, url, ref or download." }),
+    str({
+      description:
+        "Wait for this text to be visible (upper and lower case count as the same). Choose exactly one of text, url, ref or download.",
+    }),
   ),
-  url: opt(str({ description: "Wait for a URL containing this text, or use a glob with *." })),
+  url: opt(str({ description: "Wait for a URL containing this text, or for a whole URL with * for any characters." })),
   ref: opt(str({ description: "Wait for this ref from the latest snapshot to be visible and enabled." })),
   gone: opt(bool({ description: "Wait for text or a ref to disappear." })),
   download: opt(
     bool({
       description:
-        "Wait for an in-flight or newly triggered download to finish saving into the Library (use alone; default 30 s, max 60 s). Returns { fileId, versionId, name, mediaType, size }.",
+        "Wait for an in-flight or newly triggered download to finish saving into the Library (use alone; default 30 s, max 60 s). Returns { fileId, versionId, size } as JSON on the first line, then the file's name and type as page content.",
     }),
   ),
   timeout_s: opt(
@@ -706,9 +709,13 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
           } else if (args.geolocation === null || browser.geolocationOrigin(sessionId) !== url.origin) {
             await browser.setGeolocation(sessionId, null);
           }
-          const landed = await browser.run(sessionId, abort.abortSignal, () =>
-            browser.driver.goto(sessionId, url.href),
-          );
+          const landed = await browser
+            .run(sessionId, abort.abortSignal, () => browser.driver.goto(sessionId, url.href))
+            .catch(async (error: unknown) => {
+              // The site was not opened: the page that stays does not get its location.
+              if (geo) await browser.setGeolocation(sessionId, null).catch(() => undefined);
+              throw error;
+            });
           if (geo) {
             let landedUrl: URL | null = null;
             try {
@@ -1010,20 +1017,15 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
     });
     return { text: `Pressed ${a.key}.`, looks: /^(numpad)?enter$/i.test(a.key) };
   };
-  const downloadJson = (result: {
-    fileId?: string;
-    versionId?: string;
-    name: string;
-    mediaType: string;
-    size: number;
-  }): string =>
-    JSON.stringify({
-      fileId: result.fileId,
-      versionId: result.versionId,
-      name: result.name,
-      mediaType: result.mediaType,
-      size: result.size,
-    });
+  /** A saved download: its ids as one line of JSON, and what the page called it as page content. */
+  const downloadResult = (
+    sessionId: string,
+    result: { fileId?: string; versionId?: string; name: string; mediaType: string; size: number },
+  ): string =>
+    `${JSON.stringify({ fileId: result.fileId, versionId: result.versionId, size: result.size })}\n${fence(
+      JSON.stringify({ name: result.name, mediaType: result.mediaType }),
+      originOf(browser.page(sessionId)?.url),
+    )}`;
   const stepWait = async (sessionId: string, signal: AbortSignal | undefined, a: WaitArgs): Promise<StepOut> => {
     if (a.download === true) {
       if (WAIT_TARGETS.some((key) => a[key] !== undefined) || a.gone)
@@ -1038,7 +1040,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
           result.error ??
             "The download did not reach the Library. If the page opened a prompt or Save dialog, call browser_takeover.",
         );
-      return { text: downloadJson(result), looks: false };
+      return { text: downloadResult(sessionId, result), looks: false };
     }
     const [target, extra] = WAIT_TARGETS.filter((key) => a[key] !== undefined);
     const value = target === undefined ? undefined : a[target];
@@ -1330,7 +1332,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
       name: "browser_wait",
       callers: MODEL_AND_SCRIPTS,
       description:
-        "Wait for text to appear, a URL to match, or a ref to become visible and enabled. Use gone for a spinner or element to disappear. Returns what changed on the page by default, including after a timeout. Use it after a click or submit instead of taking repeated snapshots. With download=true, waits for an in-flight or newly started download to finish saving into the Library and returns { fileId, versionId, name, mediaType, size }.",
+        "Wait for text to appear, a URL to match, or a ref to become visible and enabled. Use gone for a spinner or element to disappear. Returns what changed on the page by default, including after a timeout. Use it after a click or submit instead of taking repeated snapshots. With download=true, waits for an in-flight or newly started download to finish saving into the Library and returns { fileId, versionId, size } as JSON on the first line, then the file's name and type as page content.",
       parameters: waitParameters,
       replay: "safe",
       execute: async (args, api, abort) => {
@@ -1363,7 +1365,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
       name: "browser_download",
       callers: MODEL_AND_SCRIPTS,
       description:
-        "Download a file into the chat's Library without a Save dialog. With ref, clicks a download link or button by its latest snapshot ref and waits for the browser download to save. With url, captures an http(s), blob: or data: URL inside the page using its session and saves it directly. Returns { fileId, versionId, name, mediaType, size }.",
+        "Download a file into the chat's Library without a Save dialog. With ref, clicks a download link or button by its latest snapshot ref and waits for the browser download to save. With url, captures an http(s), blob: or data: URL inside the page using its session and saves it directly. Returns { fileId, versionId, size } as JSON on the first line, then the file's name and type as page content.",
       parameters: obj({
         ref: opt(
           str({ description: "The ref of the download link or button from the latest snapshot. Use this or url." }),
@@ -1407,7 +1409,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
             );
             const saved = await browser.saveCapturedDownload(sessionId, captured);
             if (!saved.fileId || !saved.versionId) throw new BrowserError("The file was saved without Library ids.");
-            return ok(downloadJson(saved));
+            return ok(downloadResult(sessionId, saved));
           }
           checkRef(ref);
           await runRefAction(
@@ -1428,7 +1430,7 @@ export function createBrowserExtension(deps: BrowserToolsDeps): Extension {
               result.error ??
                 "The download did not reach the Library. If the page opened a prompt or Save dialog, call browser_takeover.",
             );
-          return ok(downloadJson(result));
+          return ok(downloadResult(sessionId, result));
         });
       },
     },

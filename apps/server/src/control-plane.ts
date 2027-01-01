@@ -104,9 +104,10 @@ export interface BrowserConfig {
   downloadDir?: string;
   /** Windows open at once (default 3). */
   maxWindows?: number;
-  /** Tests: how long a call waits for a window (default 120 s), and how long a takeover may sit without input (default 15 min). */
+  /** Tests: how long a call waits for a window (default 120 s), and how long a takeover may sit without input (default 15 min, in a device's browser 1 h). */
   busyWaitMs?: number;
   takeoverIdleMs?: number;
+  takeoverDeviceIdleMs?: number;
   /** A window unused this long is closed; 0 turns it off (default 60 min). */
   idleMs?: number;
 }
@@ -752,7 +753,12 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       kick: (id) => adapter.kick(id),
       clock,
       log,
-      ...(config.browser.takeoverIdleMs !== undefined ? { config: { idleMs: config.browser.takeoverIdleMs } } : {}),
+      config: {
+        ...(config.browser.takeoverIdleMs !== undefined ? { idleMs: config.browser.takeoverIdleMs } : {}),
+        ...(config.browser.takeoverDeviceIdleMs !== undefined
+          ? { deviceIdleMs: config.browser.takeoverDeviceIdleMs }
+          : {}),
+      },
     });
     const live = new LiveHub({ driver, browser: service, takeovers });
     if (driver instanceof RoutingBrowserDriver) {

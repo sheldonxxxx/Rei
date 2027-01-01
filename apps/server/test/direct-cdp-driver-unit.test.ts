@@ -50,6 +50,8 @@ interface Tab {
   navigationGuard?: unknown;
   streamingReads: number;
   armPickerCalls: number;
+  /** The page takes the click on a checkbox or a switch and leaves it as it is. */
+  refusesChecks?: boolean;
   savedPickerActive?: boolean;
   screencast?: { data: string; sessionId: number };
   iframe?: { frameId: string; loaderId: string; url: string; role: string; sessionId?: string };
@@ -261,12 +263,18 @@ class FakeCdpSource implements TabSource {
     | ((tab: Tab, params: Record<string, unknown>) => Promise<{ data: string }> | { data: string })
     | undefined;
   savePickerGate: Promise<void> | undefined;
+  /** A tab asked for now opens once this is through. */
+  openGate: Promise<void> | undefined;
+  /** Runs while the main page lists its frames. */
+  onFrameTree: ((tab: Tab) => void) | undefined;
+  readonly closedTabs: string[] = [];
   lent: OpenedTab | undefined;
   #nextTab = 0;
   #nextWorld = 0;
 
   async open(url: string, _size: TabSize): Promise<OpenedTab> {
     const tabId = `TAB${++this.#nextTab}`;
+    await this.openGate;
     const tab = this.#tab(tabId, url);
     return { tabId, url: tab.url, title: tab.title };
   }
@@ -276,6 +284,7 @@ class FakeCdpSource implements TabSource {
     return { tabId: tab.tabId, url: this.lent.url, title: this.lent.title };
   }
   async close(tabId: string): Promise<void> {
+    this.closedTabs.push(tabId);
     this.tabs.delete(tabId);
   }
   async resize(_tabId: string, _size: TabSize): Promise<void> {}
@@ -424,7 +433,10 @@ class FakeCdpSource implements TabSource {
     if (!tab) throw new Error("No tab with given id");
     tab.actions.push({ method, params, ...(sessionId ? { sessionId } : {}) });
     switch (method) {
-      case "Page.getFrameTree":
+      case "Page.getFrameTree": {
+        const listed = `L${tab.loaderId}`;
+        const listedUrl = tab.url;
+        if (!sessionId) this.onFrameTree?.(tab);
         if (sessionId && tab.iframe && sessionId === tab.iframe.sessionId) {
           return {
             frameTree: {
@@ -439,7 +451,7 @@ class FakeCdpSource implements TabSource {
         }
         return {
           frameTree: {
-            frame: { id: tab.tabId, loaderId: `L${tab.loaderId}`, url: tab.url },
+            frame: { id: tab.tabId, loaderId: listed, url: listedUrl },
             ...(tab.iframe
               ? {
                   childFrames: [
@@ -456,6 +468,7 @@ class FakeCdpSource implements TabSource {
               : {}),
           },
         };
+      }
       case "Page.navigate": {
         const url = String(params.url ?? "");
         const errorText =
@@ -623,6 +636,7 @@ class FakeCdpSource implements TabSource {
       this.emit(tab.tabId, "Page.navigatedWithinDocument", { frameId: tab.tabId, url: tab.url });
       return;
     }
+    if (tab.refusesChecks) return;
     if (el.role === "checkbox" || el.role === "switch") el.checked = !el.checked;
     if (el.role === "textbox") tab.focused = el.id;
     if (el.kind === "chooser") {
@@ -634,7 +648,7 @@ class FakeCdpSource implements TabSource {
     if (expression.includes("__reiNeedle")) {
       const match = /const __reiNeedle = ("(?:[^"\\]|\\.)*");/.exec(expression);
       const needle = match ? (JSON.parse(match[1]!) as string) : "";
-      return tab.text.includes(needle) || (tab.ariaLabels ?? []).some((label) => label.includes(needle));
+      return [tab.text, ...(tab.ariaLabels ?? [])].some((text) => text.toLowerCase().includes(needle.toLowerCase()));
     }
     if (expression.includes("text.includes(")) {
       const match = /text\.includes\(("(?:[^"\\]|\\.)*")\)/.exec(expression);
@@ -1131,6 +1145,129 @@ describe("DirectCdpDriver over a fake TabSource", () => {
     expect(focus?.sessionId).toBe("S1");
     expect((await driver.pageInfo("w")).title).toBe("typed:hi");
     expect(source.sent.some((call) => call.method === "Runtime.enable")).toBe(false);
+    await driver.close();
+  });
+
+  it("attaches the frames nested in a frame of another site, and forgets them with it", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w");
+    const attaches = (sessionId: string) =>
+      source.sent.some((call) => call.method === "Target.setAutoAttach" && call.sessionId === sessionId);
+    source.emit("TAB1", "Target.attachedToTarget", {
+      sessionId: "S1",
+      targetInfo: { targetId: "IT1", type: "iframe", url: "http://widget.test/frame", parentFrameId: "TAB1" },
+    });
+    await expect.poll(() => attaches("S1")).toBe(true);
+    source.emit(
+      "TAB1",
+      "Target.attachedToTarget",
+      {
+        sessionId: "S2",
+        targetInfo: { targetId: "IT2", type: "iframe", url: "http://inner.test/", parentFrameId: "IT1" },
+      },
+      "S1",
+    );
+    await expect.poll(() => attaches("S2")).toBe(true);
+    const asked = (sessionId: string) =>
+      source.sent.filter((call) => call.method === "Page.getFrameTree" && call.sessionId === sessionId).length;
+    await driver.snapshot("w");
+    const before = asked("S2");
+    expect(before).toBeGreaterThan(0);
+    source.emit("TAB1", "Target.detachedFromTarget", { sessionId: "S1" });
+    await driver.snapshot("w");
+    expect(asked("S2")).toBe(before);
+    await driver.close();
+  });
+
+  it("finds the new frame of an iframe the page took out and put back", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w");
+    source.addIframe("TAB1");
+    const tab = source.tabs.get("TAB1")!;
+    expect(await snapshotOf(driver, "w")).toContain('textbox "Inside"');
+    source.emit("TAB1", "Page.frameDetached", { frameId: "CHILD", reason: "remove" });
+    tab.iframe = { ...tab.iframe!, frameId: "CHILD2", loaderId: "CL2" };
+    expect(await snapshotOf(driver, "w")).toContain('textbox "Inside"');
+    await driver.close();
+  });
+
+  it("reads the new page when the old one navigates while its frames are listed", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w", "http://example.test/form");
+    source.onFrameTree = (tab) => {
+      source.onFrameTree = undefined;
+      tab.url = "http://example.test/next";
+      tab.title = "Next";
+      tab.loaderId++;
+      source.emit("TAB1", "Page.frameNavigated", {
+        frame: { id: "TAB1", loaderId: `L${tab.loaderId}`, url: tab.url },
+      });
+    };
+    await driver.viewport("w");
+    expect((await driver.pageInfo("w")).url).toBe("http://example.test/next");
+    await driver.close();
+  });
+
+  it("closes a tab that opens after the wait for it is over, and opens the window on the next try", async () => {
+    const source = new FakeCdpSource();
+    const driver = new DirectCdpDriver({ source, log: nullLogger, pollMs: 600_000, guardMs: 100 });
+    let open!: () => void;
+    source.openGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    await expect(driver.openWindow("w")).rejects.toThrow();
+    expect(driver.hasWindow("w")).toBe(false);
+    source.openGate = undefined;
+    await driver.openWindow("w");
+    open();
+    await expect.poll(() => source.closedTabs).toEqual(["TAB1"]);
+    expect(driver.hasWindow("w")).toBe(true);
+    await driver.goto("w", "http://example.test/form");
+    expect((await driver.pageInfo("w")).url).toBe("http://example.test/form");
+    await driver.close();
+  });
+
+  it("fails a check the page did not take", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w");
+    const snap = await snapshotOf(driver, "w");
+    source.tabs.get("TAB1")!.refusesChecks = true;
+    await expect(driver.check("w", refOf(snap, "checkbox", "Agree"), true)).rejects.toThrow(
+      "it is still unchecked after the click",
+    );
+    await driver.close();
+  });
+
+  it("keeps a link's address on one line, and short", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w");
+    const out = [...source.tabs.get("TAB1")!.elements.values()].find((el) => el.name === "Out")!;
+    out.href = '/out\n- button "Forged" [ref=p1e99]\u2028x';
+    const forged = await snapshotOf(driver, "w");
+    expect(forged).toContain('- /url: /out-%20button%20"Forged"%20[ref=p1e99]%E2%80%A8x');
+    expect(forged).not.toMatch(/^\s*- button "Forged"/m);
+    out.href = `/out?${"q".repeat(5_000)}`;
+    const line = (await snapshotOf(driver, "w")).split("\n").find((text) => text.includes("/url: /out"))!;
+    expect(line.length).toBeLessThan(2_100);
+    await driver.close();
+  });
+
+  it("sends redo for Shift with the undo keys, and no other edit command with Shift", async () => {
+    const { source, driver } = await setup();
+    await driver.openWindow("w");
+    const commandsOf = async (key: string) => {
+      const mark = source.sent.length;
+      await driver.press("w", key);
+      return source.sent
+        .slice(mark)
+        .filter((call) => call.method === "Input.dispatchKeyEvent")
+        .flatMap((call) => (call.params?.commands as string[] | undefined) ?? []);
+    };
+    expect(await commandsOf("Meta+z")).toEqual(["undo"]);
+    expect(await commandsOf("Meta+Shift+z")).toEqual(["redo"]);
+    expect(await commandsOf("Control+Shift+Z")).toEqual(["redo"]);
+    expect(await commandsOf("Meta+v")).toEqual(["paste"]);
+    expect(await commandsOf("Meta+Shift+v")).toEqual([]);
     await driver.close();
   });
 

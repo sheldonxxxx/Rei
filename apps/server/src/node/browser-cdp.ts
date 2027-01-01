@@ -21,6 +21,8 @@ import {
   type FileChooser,
   type Frame,
   type Page,
+  type Request,
+  type Response,
 } from "playwright-core";
 import type {
   ActionFailure,
@@ -87,10 +89,12 @@ import {
   DOCUMENT_SETTLE_MS,
   DOM_QUIET,
   DOM_QUIET_MS,
+  DOWNLOAD_STARTED,
   fetchInterceptPatterns,
   first,
   isAgentDownload,
   isFetchResponsePause,
+  isNoContent,
   isSubframeRequest,
   labelsOf,
   NAV_MS,
@@ -101,7 +105,9 @@ import {
   SET_SELECT,
   SETTLE_LOAD_MS,
   sleep,
+  textPresentExpression,
   UNOVERLAY,
+  urlMatcher,
   within,
 } from "./browser-page-scripts.ts";
 import { BrowserRefs } from "./browser-refs.ts";
@@ -186,7 +192,6 @@ interface Win {
   geoOrigin?: string | null;
   /** When Path C last intercepted a response, for the goto() ERR_ABORTED message. */
   lastInterceptedDownloadAt?: number;
-  lastInterceptedDownloadName?: string;
   screencast:
     | {
         onFrame: (jpeg: Uint8Array) => void;
@@ -431,12 +436,8 @@ export class CdpBrowserDriver implements BrowserDriver {
   #noteDownloadStart(event: { guid?: string; url?: string; suggestedFilename?: string }): void {
     if (!event.guid || !event.url || this.#downloads.has(event.guid)) return;
     const now = Date.now();
-    for (const [guid, entry] of [...this.#downloads]) {
-      if (now - entry.at > DOWNLOAD_ENTRY_TTL_MS) {
-        entry.finish("canceled");
-        this.#downloads.delete(guid);
-      }
-    }
+    for (const entry of [...this.#downloads.values()])
+      if (!entry.claimed && now - entry.at > DOWNLOAD_ENTRY_TTL_MS) this.#giveUpDownload(entry);
     let finish!: (state: string) => void;
     const done = new Promise<string>((resolve) => {
       finish = resolve;
@@ -458,9 +459,21 @@ export class CdpBrowserDriver implements BrowserDriver {
     if (!event.guid) return;
     const entry = this.#downloads.get(event.guid);
     if (!entry) return;
+    entry.at = Date.now();
     if (typeof event.totalBytes === "number") entry.totalBytes = event.totalBytes;
     if (event.state) entry.state = event.state;
     if (event.state === "completed" || event.state === "canceled") entry.finish(event.state);
+  }
+
+  /** A download no window asked about that went quiet: Chromium stops it too, and its file goes. */
+  #giveUpDownload(entry: CdpDownloadState): void {
+    entry.finish("canceled");
+    this.#downloads.delete(entry.guid);
+    void (async () => {
+      if (entry.state === "inProgress")
+        await this.#bcdp?.send("Browser.cancelDownload", { guid: entry.guid }).catch(this.#tolerated);
+      if (this.#downloadDir) rmSync(join(this.#downloadDir, entry.guid), { force: true });
+    })().catch(this.#tolerated);
   }
 
   #finishDownloads(state: string): void {
@@ -698,8 +711,14 @@ export class CdpBrowserDriver implements BrowserDriver {
   }
 
   openWindow(key: string, url?: string): Promise<PageInfo> {
+    // Nobody waits for an attempt that took too long: a window it still opens would have no owner, so it is closed.
+    let gaveUp = false;
+    const stillWanted = () => {
+      if (gaveUp) throw new Error("the browser took too long to open it");
+    };
     const run = async (): Promise<PageInfo> => {
       await this.#ensure();
+      stillWanted();
       if (this.#wins.has(key)) await this.closeWindow(key);
       const context = this.#context!;
       const bcdp = this.#bcdp!;
@@ -707,6 +726,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       const onPage = (p: Page) => seen.push(p);
       context.on("page", onPage);
       let targetId: string | undefined;
+      let opened: Win | undefined;
       try {
         // A device's lent tab is taken as it is: no new tab, no navigation.
         const lent = this.#opts.device === true && url === LENT_URL;
@@ -716,22 +736,29 @@ export class CdpBrowserDriver implements BrowserDriver {
         })) as { targetId: string });
         const found = await this.#pageFor(context, targetId, seen);
         if (!found) throw new Error("the window never appeared");
+        stillWanted();
         const win = await this.#setup(key, found.page, found.cdp, targetId);
+        stillWanted();
+        opened = win;
         this.#wins.set(key, win);
         if (url && !lent) await this.goto(key, url);
+        stillWanted();
         return { url: win.page.url(), title: await win.page.title().catch(() => "") };
       } catch (error) {
         if (targetId) await bcdp.send("Target.closeTarget", { targetId }).catch(this.#tolerated);
-        this.#wins.delete(key);
+        // A later attempt may hold the key by now.
+        if (opened && this.#wins.get(key) === opened) this.#wins.delete(key);
+        if (gaveUp) void this.release(); // the last window, if no other is open: Chromium may stop
         throw new Error(`Could not open a browser window: ${first(error)}`);
       } finally {
         context.off("page", onPage);
       }
     };
-    const p = this.#chain.then(
-      () => this.#guard("open window", run, this.#opts.guardMs),
-      () => this.#guard("open window", run, this.#opts.guardMs),
-    );
+    const open = () =>
+      this.#guard("open window", run, this.#opts.guardMs, () => {
+        gaveUp = true;
+      });
+    const p = this.#chain.then(open, open);
     this.#chain = p.catch(() => undefined);
     return p;
   }
@@ -766,7 +793,6 @@ export class CdpBrowserDriver implements BrowserDriver {
       started: (name, totalBytes) => this.#emit({ type: "download.started", key: win.key, name, totalBytes }),
       completed: (download) => {
         win.lastInterceptedDownloadAt = Date.now();
-        win.lastInterceptedDownloadName = download.name;
         this.#emit({
           type: "download",
           key: win.key,
@@ -904,6 +930,8 @@ export class CdpBrowserDriver implements BrowserDriver {
     });
     page.on("download", (download) => {
       if (this.#opts.device) return;
+      // The link turned out to be a file: the page stays, so a click that waits for a new one is done.
+      this.#wakeInterceptedDownloads(win);
       if (win.dialogMode !== "ask" && !isAgentDownload(win.lastAgentActionAt, win.downloadArmedAt, Date.now())) {
         void download.cancel().catch(this.#tolerated);
         this.#emit({
@@ -1124,7 +1152,6 @@ export class CdpBrowserDriver implements BrowserDriver {
     const totalBytes = Number.isFinite(declared) && declared > 0 ? Math.floor(declared) : 0;
     this.#emit({ type: "download.started", key: win.key, name, totalBytes });
     win.lastInterceptedDownloadAt = Date.now();
-    win.lastInterceptedDownloadName = name;
     const limit = this.#downloadLimit?.() ?? DEFAULT_DOWNLOAD_LIMIT;
     const cdp = win.cdp as unknown as { send(method: string, params?: Record<string, unknown>): Promise<unknown> };
     const captured = await readPausedResponse(
@@ -1597,6 +1624,18 @@ export class CdpBrowserDriver implements BrowserDriver {
     win.cdp.on("Page.frameNavigated", onCommit);
     win.cdp.on("Page.navigatedWithinDocument", onSame);
     win.cdp.on("Page.lifecycleEvent", onLifecycle);
+    // An answer without content leaves the window where it is.
+    const mainFrameOf = (request: Request): boolean => {
+      try {
+        return request.isNavigationRequest() && request.frame() === win.page.mainFrame();
+      } catch {
+        return false; // a navigation whose frame is gone
+      }
+    };
+    const onResponse = (response: Response) => {
+      if (isNoContent(response.status()) && mainFrameOf(response.request())) onIntercept();
+    };
+    win.page.on("response", onResponse);
     win.onInterceptedDownload.add(onIntercept);
     try {
       const result = await action();
@@ -1616,6 +1655,7 @@ export class CdpBrowserDriver implements BrowserDriver {
       win.cdp.off("Page.frameNavigated", onCommit);
       win.cdp.off("Page.navigatedWithinDocument", onSame);
       win.cdp.off("Page.lifecycleEvent", onLifecycle);
+      win.page.off("response", onResponse);
       win.onInterceptedDownload.delete(onIntercept);
     }
   }
@@ -1644,10 +1684,7 @@ export class CdpBrowserDriver implements BrowserDriver {
         win.lastInterceptedDownloadAt !== undefined &&
         Date.now() - win.lastInterceptedDownloadAt < 15_000
       ) {
-        const name = win.lastInterceptedDownloadName;
-        throw new Error(
-          `That address started a download${name ? ` (${JSON.stringify(name)})` : ""}; it was saved to the Library. Use browser_wait with download=true to get it.`,
-        );
+        throw new Error(DOWNLOAD_STARTED);
       }
       if (/Download is starting/i.test(text))
         throw new Error(
@@ -1733,10 +1770,8 @@ export class CdpBrowserDriver implements BrowserDriver {
           return await this.#waitText(win, condition, timeoutMs);
         }
         try {
-          const match = condition.value.includes("*")
-            ? condition.value
-            : (url: URL) => url.href.includes(condition.value);
-          await win.page.waitForURL(match, { waitUntil: "commit", timeout: timeoutMs });
+          const matches = urlMatcher(condition.value);
+          await win.page.waitForURL((url) => matches(url.href), { waitUntil: "commit", timeout: timeoutMs });
         } catch (error) {
           if (error instanceof errors.TimeoutError) return false;
           throw error;
@@ -1749,6 +1784,7 @@ export class CdpBrowserDriver implements BrowserDriver {
 
   async #waitText(win: Win, condition: BrowserWait, timeoutMs: number): Promise<boolean> {
     const deadline = Date.now() + timeoutMs;
+    const expression = textPresentExpression(condition.value);
     do {
       let present = false;
       let uncertain = false;
@@ -1768,11 +1804,8 @@ export class CdpBrowserDriver implements BrowserDriver {
               }
             }
           }
-          const count = await within(
-            frame.getByText(condition.value).filter({ visible: true }).count(),
-            Math.max(100, deadline - Date.now()),
-          );
-          if ((count ?? 0) > 0) {
+          const shown = await within(frame.evaluate<boolean>(expression), Math.max(100, deadline - Date.now()));
+          if (shown) {
             present = true;
             break;
           }

@@ -132,6 +132,46 @@ describe("browser per-page geolocation override", () => {
     expect(fake.calls.at(-1)).toEqual({ key: "s1", location: null });
   });
 
+  it("keeps a location while the page before the one being opened changes its title, and drops it when it moves on", async () => {
+    const { service, fake } = makeHarness();
+    await service.acquire("s1");
+    fake.emit({ type: "page", key: "s1", url: "https://mail.example/", title: "Inbox" });
+    await service.setGeolocation("s1", { latitude: 35.65, longitude: 139.7 }, "https://maps.example");
+    fake.emit({ type: "page", key: "s1", url: "https://mail.example/", title: "Inbox (1)" });
+    fake.emit({ type: "page", key: "s1", url: "https://mail.example/thread", title: "Inbox (1)" });
+    expect(service.geolocationOrigin("s1")).toBe("https://maps.example");
+    fake.emit({ type: "page", key: "s1", url: "https://maps.example/", title: "Maps" });
+    expect(service.geolocationOrigin("s1")).toBe("https://maps.example");
+    fake.emit({ type: "page", key: "s1", url: "about:blank", title: "" });
+    expect(service.geolocationOrigin("s1")).toBeNull();
+    expect(fake.calls.at(-1)).toEqual({ key: "s1", location: null });
+  });
+
+  it("drops a location as soon as a read of the page finds another site", async () => {
+    const { service, fake } = makeHarness();
+    await service.acquire("s1");
+    fake.emit({ type: "page", key: "s1", url: "https://maps.example/", title: "Maps" });
+    await service.setGeolocation("s1", { latitude: 35.65, longitude: 139.7 }, "https://maps.example");
+    await service.syncPage("s1"); // the fake's page is https://a.example/
+    expect(service.geolocationOrigin("s1")).toBeNull();
+    expect(fake.calls.at(-1)).toEqual({ key: "s1", location: null });
+  });
+
+  it("takes the location back when the site could not be opened", async () => {
+    const { session, conversationId, service, fake, ext } = makeHarness(async () => {
+      throw new Error("Could not load https://maps.example/");
+    });
+    const open = (ext.tools as ToolRegistration[]).find((t) => t.name === "browser_open")!;
+    const result = await open.execute(
+      { url: "https://maps.example/", geolocation: { latitude: 25.08, longitude: 121.24 } },
+      { conversationId, memo: async () => ({}) } as never,
+      { abortSignal: new AbortController().signal } as never,
+    );
+    expect(result.isError).toBe(true);
+    expect(service.geolocationOrigin(session.id)).toBeNull();
+    expect(fake.calls.at(-1)).toEqual({ key: session.id, location: null });
+  });
+
   it("classifies same-site geolocation redirects conservatively", () => {
     const check = (from: string, to: string) => isSameSiteGeolocationRedirect(new URL(from), new URL(to));
     expect(check("https://maps.example.com/", "https://www.example.com/maps")).toBe(true);

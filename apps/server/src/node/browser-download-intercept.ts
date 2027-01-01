@@ -346,9 +346,9 @@ export function installDownloadIntercept(): void {
   };
 }
 
-/** Whether a Content-Disposition header is an attachment disposition. */
+/** Whether a Content-Disposition header is an attachment disposition: its type says so, whatever the file's name is. */
 export function isAttachmentDisposition(value: string): boolean {
-  return /(?:^|[;\s])attachment\b/i.test(value);
+  return value.split(";", 1)[0]!.trim().toLowerCase() === "attachment";
 }
 
 /** Whether a Content-Type is a binary/downloadable type Chrome would otherwise hand to DownloadManager. */

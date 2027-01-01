@@ -390,6 +390,24 @@ describe.skipIf(!ENDPOINT)("DirectCdpDriver against real Chromium tabs", () => {
     expect(await snapshot("a")).toMatch(/switch "Notifications"[^\n]*\[checked\]/);
   });
 
+  it("clicks in a frame of another site past its border and padding", async () => {
+    await driver.goto("a", `${fixtures.origin}/thick-frame`);
+    await expect.poll(() => snapshot("a"), { timeout: 5_000 }).toContain('button "Inner"');
+    await driver.click("a", ref(await snapshot("a"), "button", "Inner"));
+    await expect.poll(async () => (await driver.pageInfo("a")).title, { timeout: 5_000 }).toBe("inner clicked");
+  });
+
+  it("waits for a switch that changes late, and asks for a new look when the control was drawn anew", async () => {
+    await driver.goto("a", `${fixtures.origin}/stubborn`);
+    expect(await driver.check("a", ref(await snapshot("a"), "switch", "Slow switch"), true)).toBe(false);
+    expect(await snapshot("a")).toMatch(/switch "Slow switch"[^\n]*\[checked\]/);
+    await driver.goto("a", `${fixtures.origin}/redrawn`);
+    await expect(driver.check("a", ref(await snapshot("a"), "switch", "Alerts"), true)).rejects.toMatchObject({
+      failure: { reason: "stale" },
+    });
+    expect(await driver.check("a", ref(await snapshot("a"), "switch", "Alerts"), true)).toBe(true);
+  });
+
   it("types slowly with input/key events and refuses secrets in custom fields", async () => {
     await driver.goto("a", `${fixtures.origin}/typing`);
     const autocomplete = ref(await snapshot("a"), "textbox", "Autocomplete");

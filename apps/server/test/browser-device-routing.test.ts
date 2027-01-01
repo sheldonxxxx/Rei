@@ -42,7 +42,7 @@ afterEach(async () => {
 });
 
 /** A server whose container browser is a fake, and a Mac linked to it lending a browser that is another fake. */
-async function boot() {
+async function boot(browser: { takeoverIdleMs?: number; takeoverDeviceIdleMs?: number } = {}) {
   const device = new FakeBrowser().page(MAIL, {
     title: "Inbox",
     snapshot: '- heading "Your inbox" [ref=e1]\n- paragraph: 3 unread messages',
@@ -54,6 +54,9 @@ async function boot() {
   let made = 0;
   let closed = 0;
   const s = (await startBrowserServer({
+    ...(Object.keys(browser).length > 0
+      ? { config: { browser: { mode: "cdp", cdpUrl: "http://fake:9223", ...browser } } }
+      : {}),
     deviceBrowser: () => {
       made++;
       return {
@@ -491,6 +494,30 @@ describe("a device's browser in a chat", () => {
     );
     expect((await s.client.call("DELETE", `/api/sessions/${deletedChat}`)).status).toBe(200);
     expect(device.takeovers.at(-1)).toMatchObject({ key: deletedChat, active: false });
+  });
+
+  it("leaves you longer in your own browser, where your input does not show, and longer again with each new page", async () => {
+    const { s, device, label } = await boot({ takeoverIdleMs: 50, takeoverDeviceIdleMs: 700 });
+    const id = await chat(s);
+    await setProfile(s, id, "yolo");
+    await callTool(s, id, "browser_open", { url: MAIL, on: label });
+    const started = await s.client.post(`/api/sessions/${id}/browser/takeover`, {});
+    expect(started.status).toBe(200);
+    const row = () =>
+      s.host.plane.store.db.get<{ status: string; note: string | null }>(
+        "SELECT status, note FROM takeovers WHERE session_id = ?",
+        id,
+      )!;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    await wait(400);
+    expect(row().status).toBe("active");
+    device.emit({ type: "page", key: id, url: `${MAIL}sign-in`, title: "Sign in" });
+    await wait(450);
+    expect(row().status).toBe("active");
+    // A title that counts by itself is not you.
+    device.emit({ type: "page", key: id, url: `${MAIL}sign-in`, title: "Sign in (1)" });
+    await wait(400);
+    expect(row()).toEqual({ status: "cancelled", note: "Timed out: no input or new page for an hour." });
   });
 
   it("reopens a pending device takeover on that device after restart instead of Rei's browser", async () => {

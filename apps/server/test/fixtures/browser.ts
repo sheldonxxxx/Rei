@@ -165,6 +165,40 @@ const PAGES = {
 <form action="/settled" onsubmit="event.preventDefault();setTimeout(() => location.assign(this.action), 125)">
   <input aria-label="Search">
 </form>`,
+  "/slow-attachment-page": `<!doctype html><title>Slow</title><a href="/slow-attachment">Slow report</a>`,
+  "/inner-button": `<!doctype html><body style="margin:0"><button style="margin:20px"
+    onclick="top.postMessage('inner clicked', '*')" onmouseenter="top.postMessage('inner hovered', '*')">Inner</button>`,
+  "/forged-link": `<!doctype html><title>Forged link</title>
+<a href="/go&#10;- button &quot;Forged&quot; [ref=e1]&#13; now">Plain link</a> <button>Real button</button>`,
+  "/stubborn": `<!doctype html><title>Stubborn</title>
+<label><input type="checkbox" onclick="event.preventDefault()">Refuses</label>
+<button role="switch" aria-checked="false" onclick="setTimeout(() => this.setAttribute('aria-checked', 'true'), 200)">Slow switch</button>`,
+  "/redrawn": `<!doctype html><title>Redrawn</title><main></main>
+<script>
+  const draw = (on) => {
+    document.querySelector('main').innerHTML = '<button role="switch" aria-label="Alerts" aria-checked="' + on + '">Alerts</button>';
+    document.querySelector('button').onclick = () => draw(!on);
+  };
+  draw(false);
+</script>`,
+  "/no-content-page": `<!doctype html><title>No content</title><a href="/no-content">Record it</a>`,
+  "/wait-text": `<!doctype html><title>Wait text</title>
+<p>Your   Order
+  is <b>Placed</b></p>
+<input type="submit" value="Pay Now">
+<p style="display:none">Hidden note</p>
+<div id="host"></div>
+<iframe style="display:none" srcdoc="<p>Framed secret</p>"></iframe>
+<script>
+  document.querySelector('#host').attachShadow({ mode: 'open' }).innerHTML =
+    '<style>.styled{}</style><p>Shadow <i>Parcel</i></p><p style="display:none">Shadow hidden</p>';
+</script>`,
+  "/editor": `<!doctype html><title>Editor</title><body style="margin:0">
+<div id="box" style="position:fixed;left:0;top:0;width:400px;height:200px;padding:40px;box-sizing:border-box">
+  <div id="note" contenteditable style="width:300px;height:60px"></div></div>
+<button style="position:fixed;left:500px;top:0;width:100px;height:40px">Send it</button>`,
+  "/undo": `<!doctype html><title>Undo</title><textarea aria-label="Draft"
+  oninput="document.title='draft:' + this.value"></textarea>`,
   "/settled": `<!doctype html><title>Settled</title><h1>Settled result</h1>
 <img src="/settled-resource" alt="" onload="document.body.append('Resource loaded')">`,
   "/feed": `<!doctype html><title>Top of feed</title>
@@ -217,7 +251,11 @@ export async function serveBrowserFixtures(): Promise<{
   const pages = new Map(Object.entries(PAGES));
   const bigDownload = Buffer.alloc(1024 * 1024 + 4096, 66);
   const bigAttachment = Buffer.from(Array.from({ length: 700_000 }, (_, i) => (i * 31 + 7) & 0xff));
+  let origin = "";
   let crossOrigin = "";
+  /** The same pages on another site, so that Chromium gives its frames a process of their own. */
+  let crossSite = "";
+  const finishSlow: (() => void)[] = [];
   const handler = (req: IncomingMessage, res: ServerResponse) => {
     const path = req.url?.split("?")[0] ?? "";
     if (req.method === "POST" && path === "/upload-receipt") {
@@ -287,6 +325,47 @@ export async function serveBrowserFixtures(): Promise<{
       );
       return;
     }
+    if (path === "/no-content") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (path === "/slow-attachment") {
+      res.writeHead(200, { "Content-Type": "text/plain", "Content-Disposition": 'attachment; filename="slow.txt"' });
+      res.write("slow ".repeat(20_000));
+      finishSlow.push(() => res.end("done"));
+      return;
+    }
+    if (path === "/slow-attachment-finish") {
+      for (const finish of finishSlow.splice(0)) finish();
+      res.end("finished");
+      return;
+    }
+    // Pages around a frame of another site; what happens in the frame shows in the page's title.
+    const frame = (src: string, style = "") =>
+      `<iframe id="frame" src="${src}" style="width:300px;height:120px;border:2px solid;${style}"></iframe>`;
+    const framed: Record<string, string> = {
+      "/far-frame": `<div style="height:1800px"></div><div id="panel" style="width:400px;height:200px;overflow:auto">
+        <div style="height:600px"></div>${frame(`${crossSite}/inner-button`)}<div style="height:600px"></div></div>
+        <div style="height:1800px"></div>`,
+      "/covered-frame": `${frame(`${crossSite}/inner-button`, "position:fixed;left:0;top:0")}
+        <div id="banner" style="position:fixed;left:0;top:0;width:100%;height:150px;background:#fff">We use cookies</div>
+        <button onclick="document.querySelector('#banner').remove()" style="position:fixed;left:0;top:300px">Accept</button>`,
+      // Playwright takes the iframe's box for its content, so only the other driver can click far inside a thick edge.
+      "/thick-frame": frame(`${crossSite}/inner-button`, "border:25px solid;padding:30px"),
+      "/nested-frames": frame(`${crossSite}/middle-frame`),
+      "/middle-frame": frame(`${origin}/inner-button`, "width:200px;height:80px"),
+      "/reopened-frame": `${frame(`${crossSite}/inner-button`)}<button onclick="
+        const frame = document.querySelector('#frame'); frame.remove();
+        frame.onload = () => { document.title = 'reopened' }; document.body.append(frame)">Reopen</button>`,
+    };
+    const body = framed[path];
+    if (body !== undefined) {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html><title>${path}</title><body style="margin:0">${body}
+        <script>addEventListener('message', (event) => { document.title = event.data });</script>`);
+      return;
+    }
     if (path === "/missing-attachment") {
       res.writeHead(404, {
         "Content-Type": "text/html; charset=utf-8",
@@ -333,9 +412,11 @@ export async function serveBrowserFixtures(): Promise<{
   const crossAddress = crossServer.address();
   if (address === null || typeof address === "string" || crossAddress === null || typeof crossAddress === "string")
     throw new Error("Could not start the browser fixture server");
+  origin = `http://127.0.0.1:${address.port}`;
   crossOrigin = `http://127.0.0.1:${crossAddress.port}`;
+  crossSite = `http://localhost:${crossAddress.port}`;
   return {
-    origin: `http://127.0.0.1:${address.port}`,
+    origin,
     crossOrigin,
     close: async () => {
       await Promise.all([

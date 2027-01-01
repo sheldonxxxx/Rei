@@ -1,6 +1,6 @@
-// The host side of a takeover: the agent's request, your start, done and cancel, the 15 minute idle timeout, the
-// 24 hour expiry, telling the agent how it went without a model turn, and the record of what you did (never what you
-// typed). The rows and their messages are the TakeoverStore's; this is the behaviour around them.
+// The host side of a takeover: the agent's request, your start, done and cancel, the idle timeout (15 minutes, an hour
+// in your own browser), the 24 hour expiry, telling the agent how it went without a model turn, and the record of what
+// you did (never what you typed). The rows and their messages are the TakeoverStore's; this is the behaviour around them.
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { BrowserStateResponse, Takeover } from "@rei/protocol";
 import { TAKEOVER_NOTE_KIND } from "../conversation/ledger.ts";
@@ -12,6 +12,7 @@ import {
   CANCEL_CLOSED,
   CANCEL_EXPIRED,
   CANCEL_TIMED_OUT,
+  CANCEL_TIMED_OUT_DEVICE,
   type TakeoverRow,
   type TakeoverStore,
 } from "../store/takeovers.ts";
@@ -25,8 +26,14 @@ export interface TakeoverConfig {
   requestTtlMs: number;
   /** An active takeover with no input this long is cancelled (default 15 min). */
   idleMs: number;
+  /** The same for a window of a linked device: input in the device's own browser never passes Rei (default 1 h). */
+  deviceIdleMs: number;
 }
-export const DEFAULT_TAKEOVER_CONFIG: TakeoverConfig = { requestTtlMs: 24 * 3_600_000, idleMs: 15 * 60_000 };
+export const DEFAULT_TAKEOVER_CONFIG: TakeoverConfig = {
+  requestTtlMs: 24 * 3_600_000,
+  idleMs: 15 * 60_000,
+  deviceIdleMs: 60 * 60_000,
+};
 
 /** The line the agent reads for an ended takeover that did not start a run. */
 export function agentNote(row: Pick<TakeoverRow, "requested_by" | "status" | "note" | "reason">): string {
@@ -36,7 +43,7 @@ export function agentNote(row: Pick<TakeoverRow, "requested_by" | "status" | "no
   }
   if (row.note === CANCEL_EXPIRED)
     return `[Browser takeover expired] The user did not take over the browser in time, so what needed them was NOT done. Do not ask again unless the user does.`;
-  if (row.note === CANCEL_TIMED_OUT)
+  if (row.note === CANCEL_TIMED_OUT || row.note === CANCEL_TIMED_OUT_DEVICE)
     return `[Browser takeover timed out] The user stopped using the browser without finishing, so what needed them was NOT done. Do not ask again unless the user does.`;
   if (row.note === CANCEL_CLOSED)
     return `[Browser takeover ended] The browser window closed before the user finished, so what needed them was NOT done. Do not ask again unless the user does.`;
@@ -54,6 +61,8 @@ export class TakeoverService {
   readonly #cfg: TakeoverConfig;
   #expiry: ReturnType<typeof setTimeout> | undefined;
   readonly #idle = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The address a device window showed last, by session: a new one means you are at work there. */
+  readonly #lastUrl = new Map<string, string>();
   /** Typed characters since the last other act, by session: counts only. */
   readonly #typing = new Map<string, { chars: number; field: { role: string; name: string } | null }>();
   #notifying: Promise<unknown> = Promise.resolve();
@@ -242,6 +251,8 @@ export class TakeoverService {
     }
     this.#browser.setControl(sessionId, true);
     this.#browser.markActivity(sessionId);
+    const url = this.#browser.page(sessionId)?.url;
+    if (url !== undefined) this.#lastUrl.set(sessionId, url);
     this.#armIdle(takeover);
     this.#emitControl(sessionId, true);
     this.#log.info("takeover.started", { takeoverId: takeover.id, sessionId, by: takeover.requestedBy });
@@ -270,6 +281,7 @@ export class TakeoverService {
     const timer = this.#idle.get(row.id);
     if (timer) clearTimeout(timer);
     this.#idle.delete(row.id);
+    this.#lastUrl.delete(row.session_id);
     this.#browser.setControl(row.session_id, false);
     this.#emitControl(row.session_id, false);
     // Whatever you opened is outside content for the session from now on.
@@ -304,10 +316,14 @@ export class TakeoverService {
     if (this.#stopped) return;
     const old = this.#idle.get(takeover.id);
     if (old) clearTimeout(old);
-    const timer = setTimeout(() => {
-      this.#idle.delete(takeover.id);
-      void this.#autoCancel(takeover.id, CANCEL_TIMED_OUT).catch(() => undefined);
-    }, this.#cfg.idleMs);
+    const device = this.#browser.deviceOf(takeover.sessionId) !== undefined;
+    const timer = setTimeout(
+      () => {
+        this.#idle.delete(takeover.id);
+        void this.#autoCancel(takeover.id, device ? CANCEL_TIMED_OUT_DEVICE : CANCEL_TIMED_OUT).catch(() => undefined);
+      },
+      device ? this.#cfg.deviceIdleMs : this.#cfg.idleMs,
+    );
     (timer as { unref?: () => void }).unref?.();
     this.#idle.set(takeover.id, timer);
   }
@@ -323,7 +339,12 @@ export class TakeoverService {
     this.#log.info("takeover.cancelled", {
       takeoverId: id,
       sessionId: row.session_id,
-      reason: reason === CANCEL_TIMED_OUT ? "timed_out" : reason === CANCEL_CLOSED ? "window_closed" : "expired",
+      reason:
+        reason === CANCEL_TIMED_OUT || reason === CANCEL_TIMED_OUT_DEVICE
+          ? "timed_out"
+          : reason === CANCEL_CLOSED
+            ? "window_closed"
+            : "expired",
     });
     await this.#notify(row);
   }
@@ -368,7 +389,13 @@ export class TakeoverService {
   }
   #pageChanged(sessionId: string, url: string): void {
     const open = this.#takeovers.openFor(sessionId);
-    if (open?.status === "active") this.act(sessionId, "navigate", { url });
+    if (open?.status !== "active") return;
+    // In your own browser only what the page does shows that you are still at it; a title that changes by itself does not.
+    if (this.#browser.deviceOf(sessionId) !== undefined && this.#lastUrl.get(sessionId) !== url) {
+      this.#lastUrl.set(sessionId, url);
+      this.touchInput(sessionId);
+    }
+    this.act(sessionId, "navigate", { url });
   }
 
   // ---- lifecycle -----------------------------------------------------------------------------------------------------
@@ -404,6 +431,7 @@ export class TakeoverService {
       const timer = this.#idle.get(t.id);
       if (timer) clearTimeout(timer);
       this.#idle.delete(t.id);
+      this.#lastUrl.delete(t.sessionId);
       this.#typing.delete(t.sessionId);
       // The call ends with its session: nothing is left to wake.
       this.#parked.delete(t.id);

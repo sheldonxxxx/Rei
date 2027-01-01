@@ -18,7 +18,7 @@ interface SaveStorageBuckets {
   open(
     name: string,
     options: { expires: number },
-  ): Promise<{ getDirectory(): Promise<FileSystemDirectoryHandle>; delete?(): Promise<void> }>;
+  ): Promise<{ getDirectory(): Promise<FileSystemDirectoryHandle>; setExpires?(expires: number): Promise<void> }>;
   delete(name: string): Promise<void>;
 }
 
@@ -57,40 +57,42 @@ export function installSaveFilePicker(): void {
       .trim();
     const name = rawName === "" || rawName === "." || rawName === ".." ? "download" : rawName.slice(0, 240);
     const bucketName = `rei-save-${crypto.randomUUID()}`;
-    const bucket = await buckets.open(bucketName, { expires: Date.now() + 60 * 60 * 1000 });
+    // The page may keep the handle and save through it again, so its file stays until the page goes or an hour passes
+    // without a save.
+    const expires = () => Date.now() + 60 * 60 * 1000;
+    const bucket = await buckets.open(bucketName, { expires: expires() });
+    page.addEventListener("pagehide", (event) => {
+      if (!event.persisted) void buckets.delete(bucketName).catch(() => undefined);
+    });
     try {
       const dir = await bucket.getDirectory();
       const handle = await dir.getFileHandle(name, { create: true });
       const createWritable = handle.createWritable.bind(handle);
       Object.defineProperty(handle, "createWritable", {
         value: async (writableOptions?: Parameters<FileSystemFileHandle["createWritable"]>[0]) => {
+          await bucket.setExpires?.(expires()).catch(() => undefined);
           const real = await createWritable(writableOptions);
           let finishing: Promise<void> | undefined;
-          const cleanup = () => buckets.delete(bucketName).catch(() => undefined);
           const finish = async () => {
+            const file = await handle.getFile();
+            const type = mimeFor(options) || file.type || "application/octet-stream";
+            if (page.__reiSaveFilePickerActive !== false && typeof page.__reiDeliverDownload === "function") {
+              const delivered = await page.__reiDeliverDownload(file, { name, mediaType: type });
+              if (delivered) return;
+            }
+            const buffer = await file.arrayBuffer();
+            const blob = new Blob([buffer], { type });
+            const url = URL.createObjectURL(blob);
             try {
-              const file = await handle.getFile();
-              const type = mimeFor(options) || file.type || "application/octet-stream";
-              if (page.__reiSaveFilePickerActive !== false && typeof page.__reiDeliverDownload === "function") {
-                const delivered = await page.__reiDeliverDownload(file, { name, mediaType: type });
-                if (delivered) return;
-              }
-              const buffer = await file.arrayBuffer();
-              const blob = new Blob([buffer], { type });
-              const url = URL.createObjectURL(blob);
-              try {
-                const anchor = document.createElement("a");
-                anchor.href = url;
-                anchor.download = name;
-                anchor.style.display = "none";
-                (document.body ?? document.documentElement).append(anchor);
-                anchor.click();
-                anchor.remove();
-              } finally {
-                setTimeout(() => URL.revokeObjectURL(url), 60_000);
-              }
+              const anchor = document.createElement("a");
+              anchor.href = url;
+              anchor.download = name;
+              anchor.style.display = "none";
+              (document.body ?? document.documentElement).append(anchor);
+              anchor.click();
+              anchor.remove();
             } finally {
-              await cleanup();
+              setTimeout(() => URL.revokeObjectURL(url), 60_000);
             }
           };
           // A native WritableStream wrapper (not a Proxy around the FileSystemWritableFileStream) passes pipeTo's
@@ -105,11 +107,7 @@ export function installSaveFilePicker(): void {
               await finishing;
             },
             async abort(reason?: unknown) {
-              try {
-                await real.abort(reason);
-              } finally {
-                await cleanup();
-              }
+              await real.abort(reason);
             },
           });
           Object.defineProperties(stream, {

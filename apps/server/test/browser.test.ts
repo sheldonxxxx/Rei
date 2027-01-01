@@ -10,7 +10,7 @@ import { BROWSER_UPLOAD_MAX_BYTES } from "../src/browser/upload-source.ts";
 import { ToolCatalog } from "../src/pi/policy-ext.ts";
 import { nullLogger } from "../src/util/log.ts";
 import { approve, askApproval, decide, pending, setProfile, tool, waitPending } from "./helpers/approvals.ts";
-import { type BrowserServer, el, type FakeBrowser, startBrowserServer } from "./helpers/browser.ts";
+import { type BrowserServer, el, type FakeBrowser, savedDownload, startBrowserServer } from "./helpers/browser.ts";
 import { until } from "./helpers/client.ts";
 import { unfence } from "./helpers/fence.ts";
 import { chat, detail, settled } from "./helpers/sessions.ts";
@@ -1109,7 +1109,7 @@ describe("the browser tools", () => {
       });
       const result = (await pending).last!;
       expect(result.isError).toBe(false);
-      const saved = JSON.parse(result.text);
+      const saved = savedDownload(result.text);
       expect(saved).toMatchObject({
         fileId: expect.any(String),
         versionId: expect.any(String),
@@ -1119,6 +1119,12 @@ describe("the browser tools", () => {
       });
       expect(saved.fileId).not.toBe("");
       expect(saved.versionId).not.toBe("");
+      // The page chose the name: it stands inside the fence only.
+      expect(JSON.parse(result.text.split("\n")[0]!)).toEqual({
+        fileId: saved.fileId,
+        versionId: saved.versionId,
+        size: bytes.length,
+      });
       expect(
         s.host.plane.store.db.get<{ media_type: string }>(
           "SELECT media_type FROM attachments WHERE name = ?",
@@ -1158,7 +1164,11 @@ describe("the browser tools", () => {
       );
       const result = (await callTool(s, id, "browser_wait", { download: true, timeout_s: 2 })).last!;
       expect(result.isError).toBe(false);
-      expect(JSON.parse(result.text)).toMatchObject({ name: "notes.txt", mediaType: "text/plain", size: bytes.length });
+      expect(savedDownload(result.text)).toMatchObject({
+        name: "notes.txt",
+        mediaType: "text/plain",
+        size: bytes.length,
+      });
 
       s.fake.emit({
         type: "download",
@@ -1201,7 +1211,7 @@ describe("the browser tools", () => {
       });
       const result = (await callTool(s, id, "browser_download", { ref: "p1e2", element: "Download report" })).last!;
       expect(result.isError).toBe(false);
-      expect(JSON.parse(result.text)).toMatchObject({
+      expect(savedDownload(result.text)).toMatchObject({
         fileId: expect.any(String),
         versionId: expect.any(String),
         name: "report.txt",
@@ -1241,11 +1251,11 @@ describe("the browser tools", () => {
       });
       const png = (await callTool(s, id, "browser_download", { url: "https://files.example/photo.png" })).last!;
       expect(png.isError).toBe(false);
-      expect(JSON.parse(png.text)).toMatchObject({ name: "photo.png", mediaType: "image/png", size: bytes.length });
+      expect(savedDownload(png.text)).toMatchObject({ name: "photo.png", mediaType: "image/png", size: bytes.length });
       expect(s.fake.calls).toContain(`captureDownload ${id} https://files.example/photo.png`);
       const pdf = (await callTool(s, id, "browser_download", { url: "blob:https://shop.example/abc" })).last!;
       expect(pdf.isError).toBe(false);
-      expect(JSON.parse(pdf.text)).toMatchObject({ name: "diagram.pdf", mediaType: "application/pdf", size: 3 });
+      expect(savedDownload(pdf.text)).toMatchObject({ name: "diagram.pdf", mediaType: "application/pdf", size: 3 });
       expect((await callTool(s, id, "browser_download", {})).last!.isError).toBe(true);
       expect(
         (await callTool(s, id, "browser_download", { ref: "p1e2", url: "https://files.example/photo.png" })).last!
@@ -1292,7 +1302,11 @@ describe("the browser tools", () => {
       // The same window's completed wait can consume a recent download only once; a fresh one works after.
       const waited = (await callTool(s, id, "browser_wait", { download: true, timeout_s: 2 })).last!;
       expect(waited.isError).toBe(false);
-      expect(JSON.parse(waited.text)).toMatchObject({ name: "photo.png", mediaType: "image/png", size: bytes.length });
+      expect(savedDownload(waited.text)).toMatchObject({
+        name: "photo.png",
+        mediaType: "image/png",
+        size: bytes.length,
+      });
     });
 
     it("validates browser_download(url) schemes, applies the private-site guard, and targets its URL host in policy", async () => {
@@ -1381,7 +1395,7 @@ describe("the browser tools", () => {
       });
       const result = (await callTool(s, id, "browser_download", { ref: "p1e2", element: "Download report" })).last!;
       expect(result.isError).toBe(false);
-      expect(JSON.parse(result.text)).toMatchObject({ name: "new.txt", size: newBytes.length });
+      expect(savedDownload(result.text)).toMatchObject({ name: "new.txt", size: newBytes.length });
     });
 
     it("fails browser_wait(download=true) promptly when the window closes", async () => {

@@ -174,6 +174,16 @@ const BROWSER_OPEN = "open";
 const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 const bareHost = (host: string): string => host.replace(/^www\./, "");
 
+/** The origin of an http(s) page; null for any other. */
+const siteOf = (url: string): string | null => {
+  try {
+    const u = new URL(url);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.origin : null;
+  } catch {
+    return null;
+  }
+};
+
 /** The host of an http(s) page, for the sites a lent tab's window may stay on. */
 const hostsOf = (url: string): string[] => {
   try {
@@ -298,21 +308,7 @@ export class BrowserService {
     switch (event.type) {
       case "page":
         if (win) {
-          win.url = event.url;
-          win.title = event.title;
-          if (win.geolocationOrigin) {
-            let nextOrigin: string | null = null;
-            try {
-              const parsed = new URL(event.url);
-              if (parsed.protocol === "http:" || parsed.protocol === "https:") nextOrigin = parsed.origin;
-            } catch {
-              nextOrigin = null;
-            }
-            if (nextOrigin !== win.geolocationOrigin) {
-              win.geolocationOrigin = null;
-              void this.driver.setGeolocation?.(event.key, null)?.catch(() => undefined);
-            }
-          }
+          this.#pageAt(event.key, win, event);
           this.#pushPage(event.key, win);
           this.onPage?.(event.key, { url: event.url, title: event.title });
         }
@@ -403,6 +399,20 @@ export class BrowserService {
         break;
     }
     for (const listener of this.#listeners) listener(event);
+  }
+
+  /**
+   * What the window shows now. A location given for a site ends when the window goes to another one. While that site is
+   * still being opened the page before may report a new title or address: it is not a move, so the location stays.
+   */
+  #pageAt(sessionId: string, win: Win, page: PageInfo): void {
+    const from = siteOf(win.url);
+    const to = siteOf(page.url);
+    win.url = page.url;
+    win.title = page.title;
+    if (win.geolocationOrigin === null || to === win.geolocationOrigin || to === from) return;
+    win.geolocationOrigin = null;
+    void this.driver.setGeolocation?.(sessionId, null)?.catch(() => undefined);
   }
 
   /** Pushes the window's page to the session (at most once per throttle interval, the last value wins). */
@@ -615,7 +625,7 @@ export class BrowserService {
       return outcome;
     } catch (error) {
       throw new BrowserError(
-        `Could not save ${JSON.stringify(name)} to the Library: ${error instanceof Error ? error.message : "it failed"}`,
+        `Could not save the file to the Library: ${error instanceof Error ? error.message : "it failed"}`,
       );
     }
   }
@@ -657,7 +667,7 @@ export class BrowserService {
         waiter.reject(
           new BrowserError(
             active
-              ? `The download "${active.name}" did not finish within ${seconds} s. Try browser_wait with download=true again, or check the page.`
+              ? `The download did not finish within ${seconds} s. Try browser_wait with download=true again, or check the page.`
               : `No download started within ${seconds} s. If the page opened a Save dialog or prompt, call browser_takeover so the user can handle it, or use browser_download with a url.`,
           ),
         );
@@ -1131,8 +1141,7 @@ export class BrowserService {
     try {
       const page = await this.driver.pageInfo(sessionId);
       if (this.#wins.get(sessionId) !== win) return undefined;
-      win.url = page.url;
-      win.title = page.title;
+      this.#pageAt(sessionId, win, page);
       this.#pushPage(sessionId, win, true);
       return page;
     } catch {
