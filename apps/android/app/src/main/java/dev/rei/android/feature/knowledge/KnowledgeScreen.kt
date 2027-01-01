@@ -108,7 +108,7 @@ fun KnowledgeContent(
     onToggleTag: (String) -> Unit,
     onResetFilters: () -> Unit,
     onToggleExpanded: (String) -> Unit,
-    onEnsureTags: (String) -> Unit,
+    onEnsureTags: (KnowledgeNode) -> Unit,
     onOpen: (String) -> Unit,
     onRestore: (KnowledgeNode) -> Unit,
     onRefresh: () -> Unit,
@@ -167,7 +167,7 @@ fun KnowledgeContent(
                             }
                             rows.isEmpty() -> item(key = "empty", contentType = "empty") { KnowledgeEmpty(state, onResetFilters, onNewPage) }
                             else -> items(rows, key = { "row-${it.node.id}" }, contentType = { "page" }) { row ->
-                                LaunchedEffect(row.node.id) { onEnsureTags(row.node.id) }
+                                LaunchedEffect(row.node.id, row.node.updatedAt, state.loads) { onEnsureTags(row.node) }
                                 PageRow(
                                     row = row,
                                     tags = state.tags[row.node.id].orEmpty(),

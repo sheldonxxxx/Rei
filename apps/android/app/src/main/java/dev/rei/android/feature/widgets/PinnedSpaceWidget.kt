@@ -66,6 +66,7 @@ class PinnedSpaceWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(-1)
         provideReactiveWidgetContent(
+            kind = WidgetKind.Space,
             load = {
                 val signedIn = WidgetStore.isSignedIn(context)
                 val config = if (appWidgetId >= 0) WidgetStore.loadSpaceConfig(context, appWidgetId) else null
@@ -102,7 +103,7 @@ class PinnedSpaceWidget : GlanceAppWidget() {
                     }
                 }
                 PinnedSpaceWidgetState(
-                    revision = WidgetUpdater.revision.value,
+                    revision = WidgetUpdater.revision(WidgetKind.Space).value,
                     signedIn = signedIn,
                     config = config,
                     projection = projection,
@@ -236,13 +237,14 @@ private fun SpaceProjectionContent(
                 }
                 if (compact) {
                     metricsToShow.forEachIndexed { idx, metric ->
-                        if (idx > 0) Spacer(GlanceModifier.height(6.dp))
-                        MetricTile(metric, GlanceModifier.fillMaxWidth())
+                        Box(GlanceModifier.fillMaxWidth().padding(top = if (idx > 0) 6.dp else 0.dp)) {
+                            MetricTile(metric, GlanceModifier.fillMaxWidth())
+                        }
                     }
                 } else {
                     metricsToShow.chunked(2).forEachIndexed { rowIdx, pair ->
-                        if (rowIdx > 0) Spacer(GlanceModifier.height(6.dp))
-                        Row(modifier = GlanceModifier.fillMaxWidth()) {
+                        // A Glance column draws ten children at most, so the gaps are padding and not rows of their own.
+                        Row(modifier = GlanceModifier.fillMaxWidth().padding(top = if (rowIdx > 0) 6.dp else 0.dp)) {
                             MetricTile(pair[0], GlanceModifier.defaultWeight())
                             Spacer(GlanceModifier.width(6.dp))
                             if (pair.size > 1) {
@@ -258,7 +260,7 @@ private fun SpaceProjectionContent(
 
             if (projection.meters.isNotEmpty() && (!compact || projection.metrics.isEmpty())) {
                 val meter = projection.meters.first()
-                Column(modifier = GlanceModifier.fillMaxWidth()) {
+                Column(modifier = GlanceModifier.fillMaxWidth().padding(bottom = 6.dp)) {
                     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = meter.label.ifBlank { meter.status },
@@ -284,7 +286,6 @@ private fun SpaceProjectionContent(
                         )
                     }
                 }
-                Spacer(GlanceModifier.height(6.dp))
             }
 
             val maxLines = when {

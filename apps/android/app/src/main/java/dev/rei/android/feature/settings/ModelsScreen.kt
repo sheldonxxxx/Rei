@@ -89,7 +89,7 @@ fun ModelsScreen(api: ReiApi, onBack: () -> Unit) {
     val writes = rememberWrites()
     val data = rememberResource("models", api) { loadModels(api) }
     var limitModel by rememberSaveable { mutableStateOf<String?>(null) }
-    var drafts by remember { mutableStateOf<Map<String, Pair<String, String>>>(emptyMap()) }
+    var drafts by rememberSettingsState("models.drafts") { emptyMap<String, Pair<String, String>>() }
     var problem by remember { mutableStateOf<UiText?>(null) }
     var scanStatus by remember { mutableStateOf<UiText?>(null) }
     SubScreen(stringResource(R.string.settings_page_models), onBack, busy = writes.busy || data.loading, error = problem ?: writes.error ?: data.error, onRetry = data::reload) {

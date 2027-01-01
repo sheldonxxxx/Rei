@@ -174,6 +174,17 @@ private fun normalizeMimeType(mediaType: String): String {
     return if (mimeTypeRegex.matches(base)) base else ""
 }
 
+/**
+ * The name to give the document renderer, which goes by the extension alone: [name], with the extension of [mediaType] added
+ * when its own is not that of a document ("Invoice", "Report v1.2"). Mirrors what the web preview does.
+ */
+fun documentName(name: String, mediaType: String): String {
+    val own = byExtension[name.substringAfterLast('.', "").lowercase()]
+    if (own == PreviewKind.Pdf || own == PreviewKind.Office) return name
+    val ext = mediaTypeExtensions[normalizeMimeType(mediaType)] ?: return name
+    return "$name.$ext"
+}
+
 /** Ensures a suggested download filename carries an extension matching [mediaType]. Mirrors `downloadFilename` in `@rei/protocol`. */
 fun downloadFilename(name: String, mediaType: String): String {
     val trimmed = name.trim().ifEmpty { "file" }

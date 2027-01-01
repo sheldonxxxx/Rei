@@ -50,8 +50,8 @@ internal data class RuntimeSection(
 
 internal val DefaultFlags = mapOf(Flag.CompactionEnabled to true, Flag.InjectProfile to true, Flag.InjectRecent to true, Flag.NativeSearch to false)
 
-/** Chat call deadlines in milliseconds, as the server's defaults. */
-internal val DefaultDeadlines = mapOf("firstEventMs" to 120_000L, "idleMs" to 500_000L, "totalMs" to 600_000L)
+/** Chat call deadlines in milliseconds, as the server's defaults: DEFAULT_MODEL_DEADLINES in packages/protocol/src/api.ts. */
+internal val DefaultDeadlines = mapOf("firstEventMs" to 900_000L, "idleMs" to 900_000L, "totalMs" to 7_200_000L)
 
 private val TimeoutFields = listOf(
     Triple("firstEventMs", R.string.settings_runtime_timeout_first, R.string.settings_runtime_timeout_first_help),

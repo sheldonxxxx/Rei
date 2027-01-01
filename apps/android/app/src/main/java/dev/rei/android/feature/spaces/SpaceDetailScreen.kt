@@ -205,7 +205,8 @@ fun SpaceDetailScreen(
 
     val space = detail.space
     val archived = space.status == SpaceStatus.Archived
-    val readOnly = archived || state.offline
+    val readOnly = archived || state.offline || state.savedCopyOnly
+    val stale = state.staleReason
     val pairedAgentName = agents.firstOrNull { it.id == space.pairedAgentId }?.name
         ?: agents.firstOrNull()?.name
         ?: "Rei"
@@ -345,6 +346,17 @@ fun SpaceDetailScreen(
                 stringResource(R.string.space_detail_offline_read_only),
                 Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 kind = StatusKind.Info,
+            )
+        } else if (stale != null) {
+            StatusBanner(
+                stringResource(
+                    if (state.savedCopyOnly) R.string.space_detail_saved_copy else R.string.space_detail_not_refreshed,
+                    stale.asString(),
+                ),
+                Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                kind = StatusKind.Error,
+                actionLabel = stringResource(R.string.common_try_again),
+                onAction = vm::retry,
             )
         } else if (archived) {
             StatusBanner(

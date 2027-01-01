@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -186,7 +187,8 @@ private fun FileThumbnail(file: LibraryFile, api: ReiApi?) {
             runCatching { android.graphics.BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
         }
     }
-    val image by produceState(thumbnails.get(key) ?: local, key, api) {
+    // A new version is a new picture: without key() the state would keep the old one and never load.
+    val image by key(key) { produceState(thumbnails.get(key) ?: local, key, api) {
         if (value == null && file.current.versionId.isNotBlank() && ext in thumbnailTypes) {
             val fromDisk = withContext(Dispatchers.IO) { diskCache.read(file.id, file.current.versionId) }
             if (fromDisk != null) {
@@ -202,7 +204,7 @@ private fun FileThumbnail(file: LibraryFile, api: ReiApi?) {
                 withContext(Dispatchers.IO) { diskCache.write(file.id, file.current.versionId, fetched) }
             }
         }
-    }
+    } }
     val bitmap = image
     if (bitmap != null) {
         Image(bitmap, contentDescription = null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

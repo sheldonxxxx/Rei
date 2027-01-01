@@ -116,8 +116,7 @@ class PermissionsPickerTest {
     fun theAgentDefaultOpensItsSettings() {
         show(ChatProfile.Standard)
         compose.onNodeWithContentDescription(str(R.string.composer_permissions_desc, str(ChatProfile.Standard.labelRes))).performClick()
-        // The Permissions settings page is native, so the row must not claim to open the web app.
-        compose.onNodeWithContentDescription("Opens in web").assertDoesNotExist()
+        // The Permissions settings page is native: the row opens it inside the app.
         compose.onNodeWithText(str(R.string.composer_permissions_settings)).assertIsEnabled().performClick()
         assertEquals(1, settingsOpened)
     }

@@ -23,10 +23,12 @@ import dev.rei.android.data.UndoAction
 import dev.rei.android.data.WorkspaceRepository
 import dev.rei.android.data.offline.KnowledgeSyncConflict
 import dev.rei.android.data.offline.KnowledgeWritePayload
+import dev.rei.android.data.offline.LongDrafts
 import dev.rei.android.data.offline.OfflinePayloads
 import dev.rei.android.data.offline.OfflineStore
 import dev.rei.android.data.offline.OutboxOp
 import dev.rei.android.data.offline.OutboxState
+import dev.rei.android.data.offline.SavedText
 import dev.rei.android.data.offline.SyncEngine
 import dev.rei.android.data.offline.SyncScheduler
 import dev.rei.android.data.offline.asUnconfirmed
@@ -244,7 +246,10 @@ class KnowledgePageViewModel(
     private val syncEngine: SyncEngine? = null,
     private val offlineStore: OfflineStore? = null,
     private val requestSync: () -> Unit = {},
+    longDrafts: LongDrafts? = null,
 ) : ViewModel() {
+    private val savedBody = SavedText(savedStateHandle, KeyDraftBody, longDrafts)
+    private val savedSource = SavedText(savedStateHandle, KeySource, longDrafts)
     private val savedPageId: String? = if (savedStateHandle.contains(KeyPageId)) {
         savedStateHandle.get<String>(KeyPageId)
     } else {
@@ -254,7 +259,7 @@ class KnowledgePageViewModel(
     private val restoredDraft = PageDraft(
         title = savedStateHandle.get<String>(KeyDraftTitle).orEmpty(),
         description = savedStateHandle.get<String>(KeyDraftDescription).orEmpty(),
-        body = savedStateHandle.get<String>(KeyDraftBody).orEmpty(),
+        body = savedBody.value.orEmpty(),
         tags = savedStateHandle.get<ArrayList<String>>(KeyDraftTags)?.toList().orEmpty(),
     )
 
@@ -265,7 +270,7 @@ class KnowledgePageViewModel(
             editing = restoredEditing,
             draft = restoredDraft,
             tagEntry = savedStateHandle.get<String>(KeyTagEntry).orEmpty(),
-            source = savedStateHandle.get<String>(KeySource),
+            source = savedSource.value,
         ),
     )
     val state: StateFlow<PageUiState> = mutable.asStateFlow()
@@ -505,7 +510,7 @@ class KnowledgePageViewModel(
     }
 
     fun setSource(value: String) {
-        savedStateHandle[KeySource] = value
+        savedSource.value = value
         mutable.update { it.copy(source = value, saveError = null) }
     }
 
@@ -531,7 +536,7 @@ class KnowledgePageViewModel(
             try {
                 val draft = api.previewKnowledgeSource(source).toDraft()
                 if (mutable.value.source != source) return@launch
-                savedStateHandle.remove<String>(KeySource)
+                savedSource.value = null
                 persistDraftState(true, draft, "")
                 mutable.update { it.copy(draft = draft, source = null) }
             } catch (cancelled: CancellationException) {
@@ -545,7 +550,7 @@ class KnowledgePageViewModel(
     }
 
     private fun clearSource() {
-        savedStateHandle.remove<String>(KeySource)
+        savedSource.value = null
         savedStateHandle.remove<Int>(KeyBaseRevision)
     }
 
@@ -560,7 +565,7 @@ class KnowledgePageViewModel(
     }
 
     fun setBody(value: String) {
-        savedStateHandle[KeyDraftBody] = value
+        savedBody.value = value
         mutable.update { it.copy(draft = it.draft.copy(body = value)) }
     }
 
@@ -967,7 +972,7 @@ class KnowledgePageViewModel(
         savedStateHandle[KeyEditing] = editing
         savedStateHandle[KeyDraftTitle] = draft.title
         savedStateHandle[KeyDraftDescription] = draft.description
-        savedStateHandle[KeyDraftBody] = draft.body
+        savedBody.value = draft.body.takeIf { editing }
         savedStateHandle[KeyDraftTags] = ArrayList(draft.tags)
         savedStateHandle[KeyTagEntry] = tagEntry
     }
@@ -984,6 +989,7 @@ class KnowledgePageViewModel(
                     syncEngine = container.syncEngine,
                     offlineStore = container.offlineStore,
                     requestSync = { SyncScheduler.enqueue(container.appContext) },
+                    longDrafts = LongDrafts(container.offlinePaths.drafts),
                 )
             }
         }

@@ -164,6 +164,8 @@ class SpacesViewModel(
     private val queryFlow = MutableStateFlow(initialQuery)
     private val facets = MutableStateFlow(ShelfFacets(initialShelf, initialTag))
     private var activeCriteria: LoadKey? = null
+    /** The shelf, search and tag that the rows in [SpacesUiState.spaces] belong to. */
+    private var shownCriteria: LoadKey? = null
     private var loadJob: Job? = null
     private var blueprintJob: Job? = null
 
@@ -275,6 +277,7 @@ class SpacesViewModel(
                     val tags = offlineStore?.cachedSpaceTags().orEmpty()
                     items to tags
                 }
+                shownCriteria = key
                 mutable.update {
                     it.copy(
                         spaces = cached,
@@ -313,6 +316,7 @@ class SpacesViewModel(
                         }
                     }
                 }
+                shownCriteria = key
                 mutable.update {
                     it.copy(
                         spaces = sorted,
@@ -335,7 +339,11 @@ class SpacesViewModel(
                     val tags = offlineStore?.cachedSpaceTags().orEmpty()
                     items to tags
                 }
+                if (activeCriteria != key) return
+                // Rows of another shelf or search are no answer to this one.
+                if (shownCriteria?.copy(api = null) != key.copy(api = null)) mutable.update { it.copy(spaces = emptyList()) }
                 if (cached.isNotEmpty() || mutable.value.spaces.isNotEmpty()) {
+                    shownCriteria = key
                     mutable.update {
                         it.copy(
                             spaces = if (cached.isNotEmpty()) cached else it.spaces,

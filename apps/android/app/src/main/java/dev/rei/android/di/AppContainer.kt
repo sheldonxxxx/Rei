@@ -40,8 +40,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -246,6 +248,8 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
                             if (!restoring) {
                                 WidgetStore.setSignedIn(appContext, hasApi)
                                 WidgetUpdater.refreshAllAsync(appContext)
+                                // Disconnecting stops the periodic refresh; a new sign-in brings it back.
+                                if (hasApi) WidgetUpdater.syncPeriodicScheduleAsync(appContext)
                             }
                         }
                 }
@@ -263,6 +267,19 @@ class AppContainer(context: Context, val dispatchers: AppDispatchers = AppDispat
                 appScope.launch(dispatchers.main) {
                     offlineStore.changes.debounce(600).collect {
                         WidgetUpdater.refreshDataWidgetsAsync(appContext)
+                    }
+                }
+                // Chats and Spaces change with every event while an agent works, so their widgets follow every two seconds at most.
+                appScope.launch(dispatchers.main) {
+                    offlineStore.chatCacheChanges.conflate().collect {
+                        delay(2_000)
+                        WidgetUpdater.refreshAgentsChatsAsync(appContext)
+                    }
+                }
+                appScope.launch(dispatchers.main) {
+                    offlineStore.spaceCacheChanges.conflate().collect {
+                        delay(2_000)
+                        WidgetUpdater.refreshSpacesAsync(appContext)
                     }
                 }
                 appScope.launch(dispatchers.main) {

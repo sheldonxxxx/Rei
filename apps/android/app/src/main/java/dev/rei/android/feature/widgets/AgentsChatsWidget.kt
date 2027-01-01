@@ -54,6 +54,7 @@ class AgentsChatsWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(-1)
         provideReactiveWidgetContent(
+            kind = WidgetKind.Chats,
             load = {
                 val signedIn = WidgetStore.isSignedIn(context)
                 val config = if (appWidgetId >= 0) WidgetStore.loadAgentsChatsConfig(context, appWidgetId) else AgentsChatsWidgetConfig()

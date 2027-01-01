@@ -59,6 +59,7 @@ class PinnedKnowledgeWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(-1)
         provideReactiveWidgetContent(
+            kind = WidgetKind.Knowledge,
             load = {
                 val signedIn = WidgetStore.isSignedIn(context)
                 val config = if (appWidgetId >= 0) WidgetStore.loadKnowledgeConfig(context, appWidgetId) else null
@@ -203,7 +204,6 @@ private fun KnowledgeWidgetContent(data: KnowledgeWidgetData) {
                 val canToggleInline = !data.locked && !data.hasConflict
                 Column(modifier = GlanceModifier.defaultWeight().fillMaxWidth()) {
                     content.tasks.take(maxRows).forEachIndexed { idx, task ->
-                        if (idx > 0) Spacer(GlanceModifier.height(3.dp))
                         val rowAction = if (canToggleInline) {
                             actionRunCallback<ToggleKnowledgeTaskAction>(
                                 actionParametersOf(
@@ -214,12 +214,13 @@ private fun KnowledgeWidgetContent(data: KnowledgeWidgetData) {
                         } else {
                             openPage
                         }
+                        // A Glance column draws ten children at most, so the gap is padding and not a row of its own.
                         Row(
                             modifier = GlanceModifier
                                 .fillMaxWidth()
                                 .cornerRadius(8.dp)
                                 .clickable(rowAction)
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                                .padding(start = 4.dp, end = 4.dp, top = if (idx > 0) 7.dp else 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Image(
@@ -249,9 +250,9 @@ private fun KnowledgeWidgetContent(data: KnowledgeWidgetData) {
             content.previewLines.isNotEmpty() -> {
                 Column(modifier = GlanceModifier.defaultWeight().fillMaxWidth().clickable(openPage)) {
                     content.previewLines.take(maxRows).forEachIndexed { idx, line ->
-                        if (idx > 0) Spacer(GlanceModifier.height(3.dp))
                         Text(
                             text = line,
+                            modifier = GlanceModifier.padding(top = if (idx > 0) 3.dp else 0.dp),
                             style = TextStyle(color = ReiWidgetColors.foreground, fontSize = 12.sp),
                             maxLines = 1,
                         )

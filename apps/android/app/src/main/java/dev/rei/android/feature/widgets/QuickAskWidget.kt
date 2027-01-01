@@ -53,6 +53,7 @@ class QuickAskWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(-1)
         provideReactiveWidgetContent(
+            kind = WidgetKind.QuickAsk,
             load = {
                 val signedIn = WidgetStore.isSignedIn(context)
                 val config = if (appWidgetId >= 0) WidgetStore.loadQuickAskConfig(context, appWidgetId) else QuickAskConfig()

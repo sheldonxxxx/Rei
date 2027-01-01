@@ -8,6 +8,7 @@ import dev.rei.android.feature.activity.ReportRow
 import dev.rei.android.feature.activity.RunningRow
 import dev.rei.android.ui.UiText
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -79,5 +80,36 @@ class ActivityWidgetModelTest {
         )
         assertEquals(WidgetActivityKind.Report, snapshot.items.single().kind)
         assertEquals("Markets opened flat", snapshot.items.single().subtitle)
+    }
+
+    @Test
+    fun theSameActivityIsStoredAgainOnlyForItsAge() {
+        val saved = WidgetActivitySnapshot(needsCount = 1, updatedAt = 1_000)
+        assertTrue(activityChanged(null, saved))
+        assertFalse(activityChanged(saved, saved.copy(updatedAt = 60_000)))
+        assertTrue(activityChanged(saved, saved.copy(needsCount = 2, updatedAt = 1_001)))
+        assertTrue(activityChanged(saved, saved.copy(updatedAt = 1_000 + 5 * 60_000)))
+    }
+
+    @Test
+    fun aRefreshWritesNothingOnceItsAccountIsCleared() {
+        val began = WidgetAccount.current()
+        var writes = 0
+        assertTrue(WidgetAccount.write(began) { writes++ })
+        WidgetAccount.end()
+        assertFalse(WidgetAccount.write(began) { writes++ })
+        assertEquals(1, writes)
+        assertTrue(WidgetAccount.write(WidgetAccount.current()) { writes++ })
+    }
+
+    @Test
+    fun aWidgetReloadsOnlyForItsOwnData() {
+        val space = WidgetUpdater.revision(WidgetKind.Space).value
+        val chats = WidgetUpdater.revision(WidgetKind.Chats).value
+        WidgetUpdater.bumpRevision(WidgetKind.Chats)
+        assertEquals(space, WidgetUpdater.revision(WidgetKind.Space).value)
+        assertEquals(chats + 1, WidgetUpdater.revision(WidgetKind.Chats).value)
+        WidgetUpdater.bumpRevision()
+        assertEquals(space + 1, WidgetUpdater.revision(WidgetKind.Space).value)
     }
 }

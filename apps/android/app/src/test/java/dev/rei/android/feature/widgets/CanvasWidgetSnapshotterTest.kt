@@ -156,4 +156,14 @@ class CanvasWidgetSnapshotterTest {
             selectAspectCompatibleSnapshotName(listOf(wideStrip, olderPortrait, tallerPortrait), portraitTarget),
         )
     }
+
+    @Test
+    fun picturesOfEverySizeInUseAreKept() {
+        fun name(size: String) = "spc_dark_${size}_0123456789abcdef.png"
+        val inUse = (1..6).map { "${it * 120}x200" }
+        val spare = (1..6).map { "${it * 120}x400" }
+        // Newest first: the sizes in use are the oldest, so a plain count would delete them.
+        val drop = snapshotsToDrop((spare + inUse).map(::name), inUse.toSet())
+        assertEquals(spare.drop(4).map(::name), drop)
+    }
 }

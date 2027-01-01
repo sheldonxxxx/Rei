@@ -574,4 +574,30 @@ data: {"spaceId":"t1"}""" + "\n\n")
             assertFalse(body.containsKey("viewKind"))
         }
     }
+
+    @Test
+    fun aFailedShelfDoesNotShowTheRowsOfTheOneBefore(): Unit = runBlocking {
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
+                    "/api/health" -> health()
+                    "/api/auth/state" -> authState()
+                    "/api/spaces/tags" -> MockResponse().setBody(tagsJson(emptyList()))
+                    "/api/spaces" ->
+                        if (request.requestUrl?.queryParameter("status") == "archived") MockResponse().setResponseCode(503)
+                        else MockResponse().setBody(listJson(listOf(spaceJson("s1", "Trip"))))
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val (session, spaces) = sessionFor(server.url("/").toString().removeSuffix("/"))
+            session.restore()
+            withTimeout(5_000) { session.state.first { it.signedIn } }
+            val vm = model(session, spaces)
+            withTimeout(5_000) { vm.state.first { it.loaded && it.spaces.isNotEmpty() } }
+
+            vm.setShelf(SpaceShelf.Archived)
+            val failed = withTimeout(5_000) { vm.state.first { it.shelf == SpaceShelf.Archived && it.error != null } }
+            assertEquals(emptyList<String>(), failed.visibleSpaces.map { it.id })
+        }
+    }
 }

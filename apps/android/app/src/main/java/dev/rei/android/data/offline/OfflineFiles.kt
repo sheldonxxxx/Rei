@@ -18,6 +18,8 @@ class OfflinePaths(context: Context) {
     val staging: File = File(appContext.filesDir, "rei_staging")
     val thumbs: File = File(appContext.cacheDir, "rei_thumbs")
     val driveCache: File = File(appContext.cacheDir, "rei_drive_cache")
+    /** Long unsaved text of an open editor ([LongDrafts]). */
+    val drafts: File = File(appContext.noBackupFilesDir, "rei_drafts")
 
     fun prepare() {
         staging.mkdirs()
@@ -26,12 +28,12 @@ class OfflinePaths(context: Context) {
     }
 
     fun purge() {
-        listOf(staging, thumbs, driveCache).forEach { it.deleteRecursively() }
+        listOf(staging, thumbs, driveCache, drafts).forEach { it.deleteRecursively() }
     }
 
-    /** Removes captures no chat accepted and old thumbnails; queued uploads are referenced by outbox rows. */
+    /** Removes captures no chat accepted, old thumbnails and drafts nobody came back to; queued uploads are referenced by outbox rows. */
     fun sweepStaging(keep: Set<String>, now: Long = System.currentTimeMillis(), maxAgeMs: Long = 7L * 24 * 60 * 60 * 1000) {
-        for (folder in listOf(staging, thumbs)) {
+        for (folder in listOf(staging, thumbs, drafts)) {
             folder.listFiles()?.forEach { file ->
                 if (file.isFile && file.absolutePath !in keep && now - file.lastModified() > maxAgeMs) file.deleteQuietly()
             }

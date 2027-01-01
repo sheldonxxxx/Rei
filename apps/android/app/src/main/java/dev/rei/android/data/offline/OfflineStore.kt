@@ -27,6 +27,7 @@ import dev.rei.android.data.sortSpaces
 import dev.rei.android.feature.viewer.PreviewKind
 import dev.rei.android.feature.viewer.previewKind
 import java.util.UUID
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -44,6 +45,13 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
 
     private val invalidation = MutableSharedFlow<Unit>(extraBufferCapacity = 32)
     val changes: SharedFlow<Unit> = invalidation.asSharedFlow()
+
+    private val chatsChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val spacesChanged = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** The kept chat list or agents changed. Apart from [changes], because only the home-screen widgets read these from here. */
+    val chatCacheChanges: SharedFlow<Unit> = chatsChanged.asSharedFlow()
+    /** A kept Space changed; for the home-screen widgets too. */
+    val spaceCacheChanges: SharedFlow<Unit> = spacesChanged.asSharedFlow()
 
     /** A process death or a canceled worker can leave a row mid-flight. Nothing else may own SYNCING. */
     @Synchronized
@@ -1301,11 +1309,13 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
                 upsertSession(session, syncedAt = at)
             }
         }
+        chatsChanged.tryEmit(Unit)
     }
 
     @Synchronized
     override fun upsertCachedSession(session: Session) {
         writable().upsertSession(session, now())
+        chatsChanged.tryEmit(Unit)
     }
 
     @Synchronized
@@ -1317,6 +1327,7 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
                 execSQL("DELETE FROM cached_chat_transcripts WHERE session_id = ?", arrayOf(id))
             }
         }
+        chatsChanged.tryEmit(Unit)
     }
 
     @Synchronized
@@ -1325,11 +1336,13 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
             it.moveToFirst() && it.getInt(0) == 1
         }
         writable().upsertAgent(agent, isDefault = wasDefault, syncedAt = now())
+        chatsChanged.tryEmit(Unit)
     }
 
     @Synchronized
     override fun removeCachedAgent(id: String) {
         writable().delete("cached_agents", "id = ?", arrayOf(id))
+        chatsChanged.tryEmit(Unit)
     }
 
     @Synchronized
@@ -1529,11 +1542,13 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
                 upsertSpace(space, at)
             }
         }
+        spacesChanged.tryEmit(Unit)
     }
 
     @Synchronized
     override fun upsertCachedSpace(space: SpaceSummary) {
         writable().upsertSpace(space, now())
+        spacesChanged.tryEmit(Unit)
     }
 
     @Synchronized
@@ -1543,6 +1558,7 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
             execSQL("DELETE FROM cached_space_details WHERE space_id = ?", arrayOf(id))
             execSQL("DELETE FROM cached_space_canvas_frames WHERE space_id = ?", arrayOf(id))
         }
+        spacesChanged.tryEmit(Unit)
     }
 
     @Synchronized
@@ -1625,6 +1641,7 @@ class OfflineStore(context: Context) : SyncStore, OfflineReadCache {
                 execSQL("DELETE FROM cached_space_canvas_frames WHERE space_id = ?", arrayOf(id))
             }
         }
+        spacesChanged.tryEmit(Unit)
     }
 
     @Synchronized

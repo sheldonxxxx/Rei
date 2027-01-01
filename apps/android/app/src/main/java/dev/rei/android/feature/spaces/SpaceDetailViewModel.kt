@@ -70,8 +70,14 @@ data class SpaceDetailUiState(
     val trashed: Boolean = false,
     val actionNotice: SpaceActionNotice? = null,
     val offline: Boolean = false,
+    /** [detail] is the copy kept on this phone; the server has not confirmed it since this Space was opened. */
     val fromCache: Boolean = false,
-)
+    /** Why [detail] could not be brought up to date. It may be old. */
+    val staleReason: UiText? = null,
+) {
+    /** The kept copy is only for looking at when the server could not be asked about it: a change would start from old data. */
+    val savedCopyOnly: Boolean get() = fromCache && staleReason != null
+}
 
 /**
  * State and operations for one Space: live detail, explicit catch-up tracking, direct zero-LLM mutations,
@@ -146,6 +152,7 @@ class SpaceDetailViewModel(
 
     private fun reload(quiet: Boolean) {
         val api = session.currentApi ?: return
+        if (mutableState.value.trashed) return
         if (!quiet && (loadJob?.isActive == true)) return
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
@@ -167,6 +174,7 @@ class SpaceDetailViewModel(
                         loading = false,
                         loaded = true,
                         fromCache = hasDetail,
+                        staleReason = null,
                         error = if (hasDetail) null else UiText.Resource(R.string.spaces_offline_uncached),
                     )
                 }
@@ -184,6 +192,7 @@ class SpaceDetailViewModel(
                         loaded = true,
                         error = null,
                         fromCache = false,
+                        staleReason = null,
                         actionNotice = notice,
                     )
                 }
@@ -194,10 +203,23 @@ class SpaceDetailViewModel(
                 if (failure is ReiApiException && failure.status in setOf(401, 426)) {
                     session.reportFailure(failure)
                 }
+                if (session.currentApi !== api) return@launch
                 val hasDetail = mutableState.value.detail != null
-                if (hasDetail) {
+                if (failure is ReiApiException && failure.status == 404) {
+                    // Deleted or moved to Trash somewhere else. The kept copy goes too, here and in the widgets.
+                    spaces.removeSpace(spaceId)
                     mutableState.update {
-                        it.copy(loading = false, loaded = true, error = null, fromCache = true)
+                        it.copy(
+                            detail = null, loading = false, loaded = true, fromCache = false, staleReason = null,
+                            error = UiText.Resource(R.string.space_detail_gone),
+                        )
+                    }
+                } else if (hasDetail) {
+                    mutableState.update {
+                        it.copy(
+                            loading = false, loaded = true, error = null,
+                            staleReason = failure.asUiText(UiText.Resource(R.string.spaces_load_failed)),
+                        )
                     }
                 } else {
                     mutableState.update {
@@ -214,20 +236,23 @@ class SpaceDetailViewModel(
 
     /** Applies a detail returned by one of the management sheets and keeps the shared index in sync. */
     fun applyDetail(detail: SpaceDetail) {
-        mutableState.update { it.copy(detail = detail, loaded = true, loading = false, error = null, fromCache = false) }
+        mutableState.update { it.copy(detail = detail, loaded = true, loading = false, error = null, fromCache = false, staleReason = null) }
         spaces.applySpace(detail.space)
         offlineStore?.let { store ->
             viewModelScope.launch(Dispatchers.IO) { runCatching { store.cacheSpaceDetail(detail) } }
         }
     }
 
-    /** Applies a summary-only update (for example pairedSessionId after an action). */
-    fun applySpace(space: SpaceSummary) {
+    /** Takes over the Space's paired chat. The rest of the summary stays: it may have changed while the request ran. */
+    private fun applyPairedChat(sessionId: String, agentId: String? = null) {
+        var paired: SpaceSummary? = null
         mutableState.update { state ->
             val detail = state.detail ?: return@update state
+            val space = detail.space.copy(pairedSessionId = sessionId, pairedAgentId = agentId ?: detail.space.pairedAgentId)
+            paired = space
             state.copy(detail = detail.copy(space = space))
         }
-        spaces.applySpace(space)
+        paired?.let(spaces::applySpace)
     }
 
     suspend fun togglePinned() {
@@ -350,8 +375,7 @@ class SpaceDetailViewModel(
                 dataModel = dataModel ?: detail.dataModel,
             )
             val agentName = pairedAgentName(detail.space)
-            val updatedSpace = detail.space.copy(pairedSessionId = response.sessionId)
-            applySpace(updatedSpace)
+            applyPairedChat(response.sessionId)
             mutableState.update {
                 it.copy(
                     actionError = null,
@@ -387,11 +411,7 @@ class SpaceDetailViewModel(
         return try {
             val agentId = detail.space.pairedAgentId?.takeIf { it.isNotBlank() }
             val paired = api.ensureSpacePairedSession(spaceId, agentId)
-            val updated = detail.space.copy(
-                pairedSessionId = paired.sessionId,
-                pairedAgentId = paired.agentId.ifBlank { detail.space.pairedAgentId },
-            )
-            applySpace(updated)
+            applyPairedChat(paired.sessionId, paired.agentId.takeIf { it.isNotBlank() })
             paired.sessionId
         } catch (failure: CancellationException) {
             throw failure

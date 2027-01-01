@@ -4,6 +4,7 @@ import android.content.Context
 import android.provider.DocumentsContract
 import dev.rei.android.BuildConfig
 import dev.rei.android.feature.share.DirectShareManager
+import dev.rei.android.feature.widgets.WidgetAccount
 import dev.rei.android.feature.widgets.WidgetStore
 import dev.rei.android.feature.widgets.WidgetUpdater
 
@@ -13,6 +14,9 @@ object OfflineCleanup {
 
     fun run(context: Context, store: OfflineStore, handoff: ShareHandoffStore? = null) {
         SyncScheduler.cancelAll(context)
+        // First of all: a widget refresh still under way must not store its answers after the wipe.
+        WidgetAccount.end()
+        WidgetUpdater.cancelRefreshes(context)
         store.wipe()
         OfflinePaths(context).purge()
         DirectShareManager.clear(context)

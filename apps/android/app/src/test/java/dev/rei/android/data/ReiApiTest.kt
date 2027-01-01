@@ -282,4 +282,13 @@ class ReiApiTest {
 
         const val SessionJson = """{"id":"s1","agentId":"a","origin":"user","pinned":false,"title":"Chat","status":"idle","preview":"","parentSessionId":null,"forkedFrom":null,"depth":0,"profile":"standard","taint":[],"pendingApprovals":0,"unread":0,"browser":null,"createdAt":1,"updatedAt":1}"""
     }
+
+    @Test
+    fun theWidgetsAskForEveryChatAndNotForOnePage() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody("""{"sessions":[]}"""))
+            ReiApi(server.url("/").toString().removeSuffix("/"), "tok").allSessions()
+            assertEquals("/api/sessions", server.takeRequest().path)
+        }
+    }
 }

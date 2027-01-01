@@ -19,8 +19,10 @@ import dev.rei.android.data.suspendRunCatching
 import dev.rei.android.feature.activity.buildActivity
 import dev.rei.android.feature.activity.parseJobs
 import dev.rei.android.feature.activity.parseTriggers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -36,6 +38,9 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
             return Result.success()
         }
 
+        // Taken before the sign-in is read: what comes back after you disconnect is dropped.
+        val account = WidgetAccount.current()
+        fun store(block: () -> Unit): Boolean = WidgetAccount.write(account) { runCatching(block) }
         val api = container.sessionRepository.currentApi ?: run {
             val saved = container.credentials.load()
             val token = saved?.token
@@ -46,9 +51,9 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
             }
             ReiApi(saved.serverUrl, token)
         }
-        WidgetStore.setSignedIn(applicationContext, true)
+        store { WidgetStore.setSignedIn(applicationContext, true) }
 
-        val store = container.offlineStore
+        val cache = container.offlineStore
         var authExpired = false
 
         withTimeoutOrNull(20_000L) {
@@ -58,7 +63,7 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
                         api.request("GET", listOf("api", "agents")).objects("agents").map { it.chatAgent() }
                     }
                 }
-                val sessionsJob = async { suspendRunCatching { api.sessions() } }
+                val sessionsJob = async { suspendRunCatching { api.allSessions() } }
                 val approvalsJob = async { suspendRunCatching { api.approvals() } }
                 val jobsJob = async { suspendRunCatching { parseJobs(api.request("GET", listOf("api", "background"))) } }
                 val triggersJob = async { suspendRunCatching { parseTriggers(api.request("GET", listOf("api", "triggers"))) } }
@@ -88,14 +93,14 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
                 }
 
                 val agents = agentsResult.getOrNull()
-                val sessions = sessionsResult.getOrNull()?.sessions
+                val sessions = sessionsResult.getOrNull()
                 if (agents != null || sessions != null) {
-                    runCatching {
-                        val (cachedAgents, cachedDefault) = store.cachedAgents()
-                        store.cacheChatCatalog(
+                    store {
+                        val (cachedAgents, cachedDefault) = cache.cachedAgents()
+                        cache.cacheChatCatalog(
                             agents = agents ?: cachedAgents,
                             defaultAgentId = cachedDefault ?: agents?.firstOrNull()?.id,
-                            sessions = sessions ?: store.cachedSessions(),
+                            sessions = sessions ?: cache.cachedSessions(),
                             replaceSessions = sessions != null,
                         )
                     }
@@ -104,17 +109,19 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
                 val approvals = approvalsResult.getOrNull()
                 val jobs = jobsResult.getOrNull()
                 val triggers = triggersResult.getOrNull()
-                if (approvals != null || jobs != null || triggers != null) {
-                    val effectiveSessions = sessions ?: store.cachedSessions()
+                // All three or none: with one missing the widget could say that all is clear while an approval waits. The
+                // earlier state stays, and its age on the widget tells how old it is.
+                if (approvals != null && jobs != null && triggers != null) {
+                    val effectiveSessions = sessions ?: cache.cachedSessions()
                     val titles = effectiveSessions.associate { it.id to it.title }
                     val takeovers = effectiveSessions.filter { it.takeoverPending }.map { it.id }.toSet()
-                    val agentNames = (agents ?: store.cachedAgents().first).associate { it.id to it.name }
+                    val agentNames = (agents ?: cache.cachedAgents().first).associate { it.id to it.name }
                     val feed = buildActivity(
-                        approvals = approvals.orEmpty(),
+                        approvals = approvals,
                         takeoverSessionIds = takeovers,
                         sessionTitles = titles,
-                        jobs = jobs.orEmpty(),
-                        triggers = triggers.orEmpty(),
+                        jobs = jobs,
+                        triggers = triggers,
                         changes = emptyMap(),
                         now = System.currentTimeMillis(),
                     )
@@ -124,11 +131,11 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
                         resolveText = { it.asString(applicationContext) },
                         nowMs = System.currentTimeMillis(),
                     )
-                    WidgetStore.saveActivitySnapshot(applicationContext, snapshot)
+                    store { WidgetStore.saveActivitySnapshot(applicationContext, snapshot) }
                 }
 
                 spacesResult.getOrNull()?.let { page ->
-                    runCatching { store.cacheSpaces("active", page.spaces) }
+                    store { cache.cacheSpaces("active", page.spaces) }
                 }
                 val spaceViewports = mutableMapOf<String, MutableSet<CanvasViewportDp>>()
                 runCatching {
@@ -142,9 +149,13 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
                 }
                 for (spaceId in WidgetStore.configuredSpaceIds(applicationContext)) {
                     suspendRunCatching { api.space(spaceId) }
+                        .onFailure { failure ->
+                            // Deleted or in Trash: the widget says so instead of showing the last copy for good.
+                            if (failure is ReiApiException && failure.status == 404) store { cache.removeCachedSpace(spaceId) }
+                        }
                         .getOrNull()
                         ?.let { detail ->
-                            runCatching { store.cacheSpaceDetail(detail) }
+                            store { cache.cacheSpaceDetail(detail) }
                             if (detail.space.viewKind == SpaceViewKind.Canvas && !detail.canvasHtml.isNullOrBlank()) {
                                 val viewports = spaceViewports[spaceId]
                                     ?.takeIf { it.isNotEmpty() }
@@ -156,6 +167,7 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
                                             detail,
                                             viewport,
                                             renderBothThemes = false,
+                                            account = account,
                                         )
                                     }
                                 }
@@ -164,24 +176,27 @@ class WidgetRefreshWorker(context: Context, params: WorkerParameters) : Coroutin
                 }
 
                 treeResult.getOrNull()?.let { tree ->
-                    runCatching { store.cacheKnowledgeTree(tree) }
+                    store { cache.cacheKnowledgeTree(tree) }
                 }
-                val inboxId = store.inboxNode()?.id
+                val inboxId = cache.inboxNode()?.id
                 val pageIds = WidgetStore.configuredKnowledgePageIds(applicationContext)
                     .mapNotNull { id -> if (id == KNOWLEDGE_INBOX_SENTINEL) inboxId else id }
                     .distinct()
                 for (pageId in pageIds) {
                     suspendRunCatching { api.knowledgePage(pageId) }
                         .getOrNull()
-                        ?.let { page -> runCatching { store.cacheKnowledgePage(page) } }
+                        ?.let { page -> store { cache.cacheKnowledgePage(page) } }
                 }
             }
         }
 
-        if (authExpired) {
-            WidgetStore.clearAccountData(applicationContext, wipeLocal = false)
+        // Clearing also cancels this very refresh, so what is left to do must not wait to be allowed.
+        withContext(NonCancellable) {
+            if (authExpired && account == WidgetAccount.current()) {
+                WidgetStore.clearAccountData(applicationContext, wipeLocal = false)
+            }
+            WidgetUpdater.refreshAll(applicationContext)
         }
-        WidgetUpdater.refreshAll(applicationContext)
         return Result.success()
     }
 }

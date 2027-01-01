@@ -60,7 +60,7 @@ fun ProvidersScreen(onOpenSection: (ProviderSection) -> Unit, onBack: () -> Unit
 fun ChatProvidersScreen(api: ReiApi, onOpenForm: (kind: String, editingId: String?) -> Unit, onBack: () -> Unit) {
     val writes = rememberWrites()
     val rows = rememberResource("providers.list", api) { providerRows(api.request("GET", listOf("api", "providers"))) }
-    var removing by remember { mutableStateOf<ProviderRow?>(null) }
+    var removing by rememberSettingsState<ProviderRow?>("providers.removing") { null }
     SubScreen(stringResource(R.string.settings_providers_section_chat), onBack, busy = writes.busy || rows.loading, error = writes.error ?: rows.error, onRetry = rows::reload) {
         val loaded = rows.value
         if (loaded != null) {
@@ -145,7 +145,7 @@ private fun ProviderEditor(
     val writes = rememberWrites()
     var problem by remember { mutableStateOf<UiText?>(null) }
     var scanned by remember { mutableStateOf<UiText?>(null) }
-    var newModel by remember { mutableStateOf("") }
+    var newModel by rememberSettingsState("providers.editor.newModel") { "" }
     val busy = writes.busy
     val title = stringResource(if (form.editingId == null) R.string.settings_providers_add_title else R.string.settings_providers_edit_title)
     SubScreen(title, onClose, busy = busy, error = problem ?: writes.error) {
@@ -255,9 +255,9 @@ private fun ProviderEditor(
 private fun ChatGptSignIn(api: ReiApi, busy: Boolean, onSettled: () -> Unit) {
     val context = LocalContext.current
     val writes = rememberWrites()
-    var status by remember { mutableStateOf<OAuthStatus?>(null) }
-    var redirect by remember { mutableStateOf("") }
-    var explain by remember { mutableStateOf(false) }
+    var status by rememberSettingsState<OAuthStatus?>("providers.oauth.status") { null }
+    var redirect by rememberSettingsState("providers.oauth.redirect") { "" }
+    var explain by rememberSettingsState("providers.oauth.explain") { false }
     var problem by remember { mutableStateOf<UiText?>(null) }
     val pending = status?.pending == true
     suspend fun fetch(): OAuthStatus? = try {
@@ -269,7 +269,7 @@ private fun ChatGptSignIn(api: ReiApi, busy: Boolean, onSettled: () -> Unit) {
         null
     }
     // Resume an attempt the gateway already holds.
-    LaunchedEffect(Unit) { status = fetch() }
+    LaunchedEffect(Unit) { status = fetch() ?: status }
     // While one is pending, follow it once a second. It ends when the gateway finishes it (the connection is saved), fails or
     // is cancelled; a failure stays on screen.
     LaunchedEffect(pending) {

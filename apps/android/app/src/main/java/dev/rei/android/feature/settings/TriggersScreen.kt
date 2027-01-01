@@ -161,8 +161,6 @@ fun TriggersScreen(
         api.request("GET", listOf("api", "triggers")).objects("triggers").map { it.triggerItem() }
     }
     RefreshOnTriggerChanges(events, triggers)
-    // A detail write can finish while the list destination is off-screen and its collector is disposed.
-    LaunchedEffect(triggers) { if (triggers.value != null && !triggers.loading) triggers.reload() }
     SubScreen(
         stringResource(R.string.settings_page_triggers), onBack,
         busy = triggers.loading, error = triggers.error, onRetry = triggers::reload,
@@ -226,10 +224,10 @@ fun TriggerDetail(
         TriggerDetails(body.obj("trigger").triggerItem(), body.objects("runs").map { it.triggerRunItem() })
     }
     RefreshOnTriggerChanges(events, detail)
-    LaunchedEffect(detail) { if (detail.value != null && !detail.loading) detail.reload() }
     var menu by rememberSaveable { mutableStateOf(false) }
     var action by rememberSaveable { mutableStateOf<TriggerAction?>(null) }
     var deleteAttempted by rememberSaveable { mutableStateOf(false) }
+    var newName by rememberSettingsState<String?>("triggers.detail.newName") { null }
     val trigger = detail.value?.trigger
     val opener = LocalWorkspaceOpener.current
     val targetSpaceId = trigger?.spaceId
@@ -241,7 +239,7 @@ fun TriggerDetail(
         title = trigger?.name ?: stringResource(R.string.settings_triggers_single),
         onBack = onBack,
         busy = writes.busy || detail.loading,
-        error = if (action == TriggerAction.Delete) null else writes.error ?: detail.error,
+        error = if (action == TriggerAction.Delete || action == TriggerAction.Rename) null else writes.error ?: detail.error,
         onRetry = if (writes.error == null) detail::reload else null,
         actions = {
             if (trigger != null) {
@@ -249,7 +247,7 @@ fun TriggerDetail(
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.settings_triggers_rename_title)) },
-                        onClick = { menu = false; action = TriggerAction.Rename },
+                        onClick = { menu = false; writes.error = null; newName = trigger.name; action = TriggerAction.Rename },
                     )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.settings_triggers_delete), color = MaterialTheme.colorScheme.error) },
@@ -299,11 +297,14 @@ fun TriggerDetail(
             title = stringResource(R.string.settings_triggers_rename_title),
             label = stringResource(R.string.settings_triggers_name_label),
             initial = trigger.name,
+            value = newName ?: trigger.name,
+            onValueChange = { newName = it },
             limit = 80,
-            onDismiss = { action = null },
+            busy = writes.busy,
+            error = writes.error?.asString(),
+            onDismiss = { action = null; writes.error = null },
             onSave = { name ->
-                action = null
-                writes.run(detail::reload) { api.request("PATCH", path, buildJsonObject { put("name", name) }) }
+                writes.run({ action = null; detail.reload() }) { api.request("PATCH", path, buildJsonObject { put("name", name) }) }
             },
         )
         TriggerAction.Run -> ConfirmDialog(

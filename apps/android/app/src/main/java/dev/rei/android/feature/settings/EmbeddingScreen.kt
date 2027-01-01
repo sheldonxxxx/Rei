@@ -25,13 +25,13 @@ import dev.rei.android.ui.icons.ReiIcons
 internal fun EmbeddingScreen(api: ReiApi, onBack: () -> Unit) {
     val writes = rememberWrites()
     val setup = rememberResource("providers.embedding", api) { api.request("GET", listOf("api", "embedding", "setup")) }
-    var form by remember(setup.value) { mutableStateOf(setup.value?.let(::embeddingForm)) }
-    var verifiedDims by remember { mutableStateOf<Long?>(null) }
-    var verified by remember { mutableStateOf(false) }
+    var edited by rememberSettingsState<EmbeddingForm?>("providers.embedding.edited") { null }
+    var verifiedDims by rememberSettingsState<Long?>("providers.embedding.dims") { null }
+    var verified by rememberSettingsState("providers.embedding.verified") { false }
     var saved by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<UiText?>(null) }
-    val current = form
-    fun edit(next: EmbeddingForm) { form = next; verified = false; verifiedDims = null; saved = false; problem = null }
+    val current = edited ?: remember(setup.value) { setup.value?.let(::embeddingForm) }
+    fun edit(next: EmbeddingForm) { edited = next; verified = false; verifiedDims = null; saved = false; problem = null }
     SubScreen(stringResource(R.string.settings_providers_section_embeddings), onBack, busy = writes.busy || setup.loading, error = problem ?: writes.error ?: setup.error, onRetry = setup::reload) {
         if (current != null) {
             val busy = writes.busy
@@ -87,7 +87,11 @@ internal fun EmbeddingScreen(api: ReiApi, onBack: () -> Unit) {
                     val body = embeddingBody(current)
                     if (body == null) { problem = rangeMessage(UiText.Resource(R.string.settings_embed_text_limit), 1, 10_000_000); return@FormButton }
                     problem = null
-                    writes.run({ saved = true; setup.reload() }) { api.request("POST", listOf("api", "embedding", "setup"), body) }
+                    writes.run({ saved = true }) {
+                        api.request("POST", listOf("api", "embedding", "setup"), body)
+                        // The typed key has gone out: only the form without it stays if the page cannot be loaded now.
+                        edited = if (setup.refresh()) null else current.copy(apiKey = "")
+                    }
                 })
             }
             if (setup.value?.optionalString("provider") == null) {

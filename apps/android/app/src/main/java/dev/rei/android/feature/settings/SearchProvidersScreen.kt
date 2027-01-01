@@ -25,11 +25,11 @@ import dev.rei.android.ui.icons.ReiIcons
 internal fun SearchProvidersScreen(api: ReiApi, onBack: () -> Unit) {
     val writes = rememberWrites()
     val settings = rememberResource("providers.search", api) { api.request("GET", listOf("api", "providers", "search-settings")) }
-    var form by remember(settings.value) { mutableStateOf(settings.value?.let(::searchForm)) }
-    var open by remember { mutableStateOf<String?>(null) }
+    var form by rememberSettingsState<SearchForm?>("providers.search.edited") { null }
+    var open by rememberSettingsState<String?>("providers.search.open") { null }
     var notice by remember { mutableStateOf<UiText?>(null) }
     var problem by remember { mutableStateOf<UiText?>(null) }
-    val current = form
+    val current = form ?: remember(settings.value) { settings.value?.let(::searchForm) }
     SubScreen(stringResource(R.string.settings_providers_section_search), onBack, busy = writes.busy || settings.loading, error = problem ?: writes.error ?: settings.error, onRetry = settings::reload) {
         val loaded = settings.value
         if (current != null && loaded != null) {
@@ -112,7 +112,10 @@ internal fun SearchProvidersScreen(api: ReiApi, onBack: () -> Unit) {
                         is SearchSave.Invalid -> problem = save.message
                         is SearchSave.Ready -> {
                             problem = null
-                            writes.run({ notice = UiText.Resource(R.string.settings_embed_saved); settings.reload() }) { api.request("POST", listOf("api", "providers", "search-settings"), save.body) }
+                            writes.run({ notice = UiText.Resource(R.string.settings_embed_saved) }) {
+                                api.request("POST", listOf("api", "providers", "search-settings"), save.body)
+                                form = if (settings.refresh()) null else current.copy(keys = emptyMap())
+                            }
                         }
                     }
                 })

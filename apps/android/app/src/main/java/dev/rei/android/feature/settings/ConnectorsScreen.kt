@@ -49,11 +49,11 @@ fun ConnectorsScreen(api: ReiApi, onOpenConnector: (String) -> Unit, onBack: () 
 private fun ConnectorList(api: ReiApi, onBack: () -> Unit, onOpen: (String) -> Unit) {
     val writes = rememberWrites()
     val list = rememberResource("connectors.list", api) { connectorList(api.request("GET", listOf("api", "connectors"))) }
-    var url by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
-    var nameEdited by remember { mutableStateOf(false) }
-    var token by remember { mutableStateOf("") }
-    var tokenHeader by remember { mutableStateOf("") }
+    var url by rememberSettingsState("connectors.new.url") { "" }
+    var name by rememberSettingsState("connectors.new.name") { "" }
+    var nameEdited by rememberSettingsState("connectors.new.nameEdited") { false }
+    var token by rememberSettingsState("connectors.new.token") { "" }
+    var tokenHeader by rememberSettingsState("connectors.new.tokenHeader") { "" }
     var problem by remember { mutableStateOf<UiText?>(null) }
     fun add(body: JsonObject) {
         problem = null
@@ -131,19 +131,21 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
     val agents = rememberResource("connectors.agents", api) {
         suspendRunCatching { connectorAgents(api.request("GET", listOf("api", "agents"))) }.getOrDefault(emptyList())
     }
-    var connector by remember(loaded.value) { mutableStateOf(loaded.value) }
     var tools by remember(api, id) { mutableStateOf<List<ConnectorTool>?>(null) }
     var toolsError by remember(api, id) { mutableStateOf<UiText?>(null) }
     var loadingTools by remember(api, id) { mutableStateOf(false) }
     var refreshing by remember(api, id) { mutableStateOf(false) }
     var toolsRefreshed by remember(api, id) { mutableStateOf(false) }
-    var name by remember(connector?.name) { mutableStateOf(connector?.name.orEmpty()) }
-    var token by remember { mutableStateOf("") }
-    var tokenHeader by remember(connector?.tokenHeader) { mutableStateOf(connector?.tokenHeader.orEmpty()) }
-    var confirmRemove by remember { mutableStateOf(false) }
-    var confirmYolo by remember { mutableStateOf(false) }
+    var editedName by rememberSettingsState<String?>("connectors.detail.name:$id") { null }
+    var token by rememberSettingsState("connectors.detail.token:$id") { "" }
+    var editedHeader by rememberSettingsState<String?>("connectors.detail.tokenHeader:$id") { null }
+    var confirmRemove by rememberSettingsState("connectors.detail.remove:$id") { false }
+    var confirmYolo by rememberSettingsState("connectors.detail.yolo:$id") { false }
     var notice by remember { mutableStateOf<UiText?>(null) }
-    val current = connector
+    // The one copy of the connector: what a change returns goes back into it, so a rotation shows that too.
+    val current = loaded.value
+    val name = editedName ?: current?.name.orEmpty()
+    val tokenHeader = editedHeader ?: current?.tokenHeader.orEmpty()
 
     suspend fun loadTools(refresh: Boolean) {
         loadingTools = true
@@ -160,7 +162,7 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
             } catch (failure: Exception) {
                 tools = null
                 toolsError = if (failure is ReiApiException && failure.code == "needs_auth") {
-                    connector = connector?.copy(status = "needs_auth", error = null)
+                    loaded.value?.let { loaded.set(it.copy(status = "needs_auth", error = null)) }
                     UiText.Resource(R.string.settings_conn_needs_auth_tools)
                 } else settingsError(failure)
             }
@@ -168,7 +170,6 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
             if (refresh) {
                 val latest = connectorList(api.request("GET", listOf("api", "connectors"))).firstOrNull { it.id == id }
                 loaded.set(latest)
-                connector = latest
             }
         } finally {
             loadingTools = false
@@ -180,7 +181,7 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
     }
 
     fun patch(body: JsonObject, then: () -> Unit = {}) = writes.run(then) {
-        connector = api.request("PATCH", listOf("api", "connectors", id), body).obj("connector").connector()
+        loaded.set(api.request("PATCH", listOf("api", "connectors", id), body).obj("connector").connector())
     }
 
     SubScreen(current?.name ?: stringResource(R.string.settings_conn_single), onBack, busy = writes.busy || loaded.loading || refreshing, error = writes.error ?: loaded.error, onRetry = loaded::reload) {
@@ -219,9 +220,9 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
                 if (toolsRefreshed) StatusBanner(stringResource(R.string.settings_conn_tools_refreshed))
             }
             FormGroup(title = stringResource(R.string.settings_triggers_name_label)) {
-                ReiTextField(name, { name = it.take(80) }, stringResource(R.string.settings_conn_name_label), enabled = !writes.busy)
+                ReiTextField(name, { editedName = it.take(80) }, stringResource(R.string.settings_conn_name_label), enabled = !writes.busy)
                 FormButton(stringResource(R.string.settings_conn_save_name), primary = false, enabled = !writes.busy && name.isNotBlank() && name.trim() != current.name, onClick = {
-                    patch(buildJsonObject { put("name", name.trim()) })
+                    patch(buildJsonObject { put("name", name.trim()) }) { editedName = null }
                 })
             }
             if (current.status == "needs_auth" && current.auth != "token") {
@@ -229,7 +230,7 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
                     tools = null
                     toolsError = null
                     toolsRefreshed = false
-                    connector = signedIn
+                    loaded.set(signedIn)
                     notice = UiText.Resource(R.string.settings_conn_signed_in_notice, signedIn.name)
                     loaded.reload()
                 }
@@ -237,11 +238,11 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
             if (current.auth == "token") {
                 FormGroup(title = stringResource(R.string.settings_conn_token_auth_group), note = current.error.takeIf { current.status == "needs_auth" }) {
                     SecretField(token, { token = it }, stringResource(R.string.settings_conn_token_label), placeholder = stringResource(R.string.settings_conn_token_placeholder), enabled = !writes.busy)
-                    ReiTextField(tokenHeader, { tokenHeader = it.take(128) }, stringResource(R.string.settings_conn_token_header), placeholder = stringResource(R.string.settings_conn_token_header_placeholder), supportingText = stringResource(R.string.settings_conn_token_header_hint), enabled = !writes.busy)
+                    ReiTextField(tokenHeader, { editedHeader = it.take(128) }, stringResource(R.string.settings_conn_token_header), placeholder = stringResource(R.string.settings_conn_token_header_placeholder), supportingText = stringResource(R.string.settings_conn_token_header_hint), enabled = !writes.busy)
                     val body = authenticationBody(current, token, tokenHeader)
                     FormButton(stringResource(R.string.settings_conn_save_auth), enabled = !writes.busy && body != null, onClick = {
                         if (body != null) {
-                            patch(body) { token = ""; tools = null }
+                            patch(body) { token = ""; editedHeader = null; tools = null }
                         }
                     })
                 }
@@ -253,7 +254,7 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
                     enabled = !writes.busy && current.canSetProfile(), dividerBelow = true,
                     onSelect = { choice ->
                         if (choice == "yolo") confirmYolo = true
-                        else writes.run { connector = api.request("PUT", listOf("api", "connectors", id, "profile"), profileBody(choice, current, false)).obj("connector").connector() }
+                        else writes.run { loaded.set(api.request("PUT", listOf("api", "connectors", id, "profile"), profileBody(choice, current, false)).obj("connector").connector()) }
                     },
                 )
                 SettingsSwitchRow(
@@ -320,7 +321,7 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
             confirmLabel = stringResource(R.string.settings_conn_yolo_confirm), destructive = true,
             onConfirm = {
                 confirmYolo = false
-                writes.run { connector = api.request("PUT", listOf("api", "connectors", id, "profile"), profileBody("yolo", current, true)).obj("connector").connector() }
+                writes.run { loaded.set(api.request("PUT", listOf("api", "connectors", id, "profile"), profileBody("yolo", current, true)).obj("connector").connector()) }
             },
             onDismiss = { confirmYolo = false },
         )
@@ -337,11 +338,11 @@ fun ConnectorDetail(api: ReiApi, id: String, canRemove: Boolean, onBack: () -> U
 private fun ConnectorSignIn(api: ReiApi, connectorId: String, busy: Boolean, onSignedIn: (Connector) -> Unit) {
     val context = LocalContext.current
     val writes = rememberWrites()
-    var needsClient by remember { mutableStateOf(false) }
-    var clientId by remember { mutableStateOf("") }
-    var clientSecret by remember { mutableStateOf("") }
-    var started by remember { mutableStateOf(false) }
-    var pasted by remember { mutableStateOf("") }
+    var needsClient by rememberSettingsState("connectors.signIn.needsClient") { false }
+    var clientId by rememberSettingsState("connectors.signIn.clientId") { "" }
+    var clientSecret by rememberSettingsState("connectors.signIn.clientSecret") { "" }
+    var started by rememberSettingsState("connectors.signIn.started") { false }
+    var pasted by rememberSettingsState("connectors.signIn.pasted") { "" }
     var problem by remember { mutableStateOf<UiText?>(null) }
     val working = busy || writes.busy
     fun start(body: JsonObject) {
@@ -375,7 +376,7 @@ private fun ConnectorSignIn(api: ReiApi, connectorId: String, busy: Boolean, onS
                     when (val result = signInReturn(pasted)) {
                         is SignInReturn.Code -> {
                             problem = null
-                            writes.run({ pasted = "" }) {
+                            writes.run({ pasted = ""; started = false }) {
                                 onSignedIn(api.request("POST", listOf("api", "connectors", "oauth", "finish"), finishBody(result)).obj("connector").connector())
                             }
                         }

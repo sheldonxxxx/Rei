@@ -3,8 +3,8 @@
 #
 #   tools/release-apk.sh <version> <feed-url> [out-dir]
 #
-#   version    X.Y.Z or X.Y.Z-suffix, without a leading "v". versionCode = major*10000 + minor*100 + patch,
-#              so minor and patch must stay below 100.
+#   version    X.Y.Z or X.Y.Z-suffix, without a leading "v". tools/version-code.sh turns it
+#              into the versionCode, so minor and patch must stay below 100.
 #   feed-url   The update feed address compiled into the app, which must be
 #              https://github.com/<owner>/<repo>/releases/latest/download/android-update.json
 #              The APK address in the feed is derived from it.
@@ -41,15 +41,7 @@ ANDROID_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR=${3:-$ANDROID_DIR/build/release}
 
 # --- Version ---------------------------------------------------------------------------------------------------
-version_re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$'
-[[ $VERSION =~ $version_re ]] || die "version \"$VERSION\" is not X.Y.Z or X.Y.Z-suffix (no leading v)."
-major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
-# Check the length first so that the arithmetic below can never overflow.
-[ "${#major}" -le 6 ] && [ "${#minor}" -le 2 ] && [ "${#patch}" -le 2 ] \
-  || die "version $VERSION does not fit versionCode = major*10000 + minor*100 + patch (minor and patch below 100, major at most 210000)."
-VERSION_CODE=$((major * 10000 + minor * 100 + patch))
-[ "$VERSION_CODE" -ge 1 ] && [ "$VERSION_CODE" -le 2100000000 ] \
-  || die "version $VERSION gives versionCode $VERSION_CODE, outside 1..2100000000."
+VERSION_CODE=$("$ANDROID_DIR/tools/version-code.sh" "$VERSION") || exit 1
 
 # --- Feed URL --------------------------------------------------------------------------------------------------
 feed_suffix='/releases/latest/download/android-update.json'
