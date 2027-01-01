@@ -383,6 +383,8 @@ export class StepRecorder {
       status: "ok" | "error" | "blocked" | "not_executed";
       isError: boolean;
       output: readonly { type: string; text?: unknown; data?: unknown; mimeType?: unknown }[];
+      /** What it was called with, for a step that another process began. */
+      input?: unknown;
       /** Why a not-executed call did not run (Pi's diagnostic code). */
       errorCode?: string;
       /** The tool's structured result details, kept for the Trace (a search's query, candidates and loads). */
@@ -417,7 +419,7 @@ export class StepRecorder {
     const payload = await this.#traceBlobs.put(
       utf8(
         JSON.stringify({
-          input: this.#inputs.get(stepId) ?? null,
+          input: this.#inputs.get(stepId) ?? result.input ?? null,
           output: parts,
           isError: result.isError,
           ...(result.details !== undefined ? { details: result.details } : {}),

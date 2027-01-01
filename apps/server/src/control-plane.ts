@@ -1032,7 +1032,8 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       triggerScheduler.stop();
       spaceFeeds.stop();
       await storageUsage.stop();
-      await backup.end();
+      // Told to stop now, waited for at the end: the chats and traces below are closed first, in the time there is.
+      const backupEnded = backup.end();
       if (knowledgeSweep) clearInterval(knowledgeSweep);
       knowledge.meaning?.stop();
       await notifications.stop();
@@ -1050,6 +1051,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
       await deps.exec?.close();
       await deps.media?.dispose?.();
       await plugins.drain();
+      await backupEnded;
     },
   };
 }

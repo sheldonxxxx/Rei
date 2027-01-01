@@ -222,6 +222,27 @@ describe("ssh backend", () => {
   });
 });
 
+describe("ssh workspace folder", () => {
+  it("is made again before a call, in case a command deleted it", async () => {
+    const keys = tmp();
+    writeFileSync(join(keys, "host_ed25519_key.pub"), `ssh-ed25519 ${KEY}\n`);
+    const { port } = await listening();
+    const backend = new SshExecBackend({ host: "127.0.0.1", port, keysDir: keys, log: nullLogger });
+    cleanup.push(() => backend.close());
+    const made: string[] = [];
+    const env = {
+      createDir: async (path: string) => {
+        made.push(path);
+        return { ok: true, value: undefined };
+      },
+    };
+    vi.spyOn(backend, "env").mockReturnValue(env as unknown as ReturnType<SshExecBackend["env"]>);
+    await backend.ready("tr_a");
+    await backend.ready("tr_a");
+    expect(made).toEqual(["/workspace/tr_a", "/workspace/tr_a"]);
+  });
+});
+
 const fakeConnection = () => ({
   closed: false,
   close() {

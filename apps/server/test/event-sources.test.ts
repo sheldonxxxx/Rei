@@ -110,6 +110,7 @@ describe("the sources command", () => {
     expect(parseGrace("0")).toBe(0);
     expect(parseGrace("30m")).toBe(1_800_000);
     expect(() => parseGrace("soon")).toThrow();
+    expect(() => parseGrace("24")).toThrow(/unit/);
   });
 
   it("adds, lists and removes through the same database, printing the secret once", async () => {

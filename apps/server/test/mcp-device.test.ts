@@ -411,4 +411,26 @@ describe("a connector a device lends", () => {
     // The open trees drop its tools without a sync from here.
     await until(async () => s.host.plane.connectorTools.info(READ) === undefined || undefined, 5_000, "the tool gone");
   });
+
+  it("drops a revoked device's connectors with what was kept of them", async () => {
+    const { s } = await setup();
+    expect(
+      (await s.client.call("PATCH", `/api/connectors/${ID}`, { body: { holdsPrivate: false } })).body.connector,
+    ).toMatchObject({ holdsPrivate: false });
+    // The sign-in of the Mac that lends it.
+    const own = s.host.plane.store.db.get<Record<string, string | number | null>>("SELECT * FROM auth_sessions")!;
+    const mac = { ...own, id: DEVICE.id, token_hash: "mac", label: DEVICE.label, client_kind: "macos" };
+    s.host.plane.store.db.run(
+      `INSERT INTO auth_sessions (${Object.keys(mac).join(", ")}) VALUES (${Object.keys(mac)
+        .map(() => "?")
+        .join(", ")})`,
+      ...Object.values(mac),
+    );
+    expect((await s.client.call("DELETE", `/api/devices/${DEVICE.id}`)).status).toBe(200);
+    expect((await s.client.get("/api/connectors")).body.connectors).toEqual([]);
+    expect(
+      s.host.plane.store.db.get("SELECT 1 AS n FROM connector_settings WHERE connector_id = ?", ID),
+    ).toBeUndefined();
+    await until(async () => s.host.plane.connectorTools.info(READ) === undefined || undefined, 5_000, "the tool gone");
+  });
 });

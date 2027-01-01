@@ -85,6 +85,8 @@ services:
     # snapshot needs a little more, so the ceiling sits above that rather than at the resting ~400 MB.
     mem_limit: 3g
     memswap_limit: 3g
+    # Rei gives itself 15 seconds to close its chats and its database; Docker's own default would cut that off at 10.
+    stop_grace_period: 20s
     environment:
       GATEWAY_URL: http://gateway:8780
       REI_LOG_LEVEL: ${REI_CONTROL_LOG_LEVEL:-${REI_LOG_LEVEL:-info}}

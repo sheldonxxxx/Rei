@@ -13,6 +13,9 @@ const view = {
   overlays: [],
 } as unknown as ReiConversationViewV2;
 
+/** Tells the view service that the chat changed, as the store's event does. */
+let changed = (): void => undefined;
+
 type CloseState = { generation: number; closing: boolean; done: Promise<void> | undefined };
 const openState = (generation = 0): CloseState => ({ generation, closing: false, done: undefined });
 
@@ -32,7 +35,12 @@ function fixture(snapshot: () => Promise<ReiConversationViewV2>, closeState: () 
       getSessionRow: (id: string) => (id === row.id ? row : undefined),
       getSession: (id: string) => (id === row.id ? { id } : undefined),
     },
-    events: { subscribe: () => () => undefined },
+    events: {
+      subscribe: (_stream: string, listener: (event: { type: string }) => void) => {
+        changed = () => listener({ type: "session.changed" });
+        return () => undefined;
+      },
+    },
     runs: { forSession: () => [] },
     manualCompactions: { open: () => [] },
     branchesOf: () => [],
@@ -174,7 +182,8 @@ describe("ConversationView recompute failures", () => {
     const { views, logs } = fixture(async () => {
       throw failure;
     });
-    await views.subscribe("ses_1", () => undefined);
+    await expect(views.subscribe("ses_1", () => undefined)).rejects.toThrow(/could not be read/);
+    expect(views.watchers("ses_1")).toBe(0);
     const line = logs.find((entry) => entry.includes("view.recompute_failed"));
     expect(line).toBeDefined();
     expect(line).not.toContain("secret text");
@@ -183,5 +192,32 @@ describe("ConversationView recompute failures", () => {
       errorCode: "db_locked",
       errorClass: "Error",
     });
+  });
+
+  it("sends a new watcher nothing before its snapshot while a change is being read for the others", async () => {
+    let text = "one";
+    let gate: { promise: Promise<void> } | undefined;
+    const started = deferred();
+    const { views } = fixture(async () => {
+      if (gate) {
+        started.resolve();
+        await gate.promise;
+      }
+      return { ...view, before: text } as unknown as ReiConversationViewV2;
+    });
+    const first: SessionEvent[] = [];
+    const firstDone = await views.subscribe("ses_1", (event) => first.push(event));
+    text = "two";
+    const hold = deferred();
+    gate = hold;
+    changed();
+    await started.promise;
+    const second: SessionEvent[] = [];
+    const secondDone = views.subscribe("ses_1", (event) => second.push(event));
+    hold.resolve();
+    (await secondDone)();
+    firstDone();
+    expect(first.map((e) => e.type)).toEqual(["snapshot", "patch"]);
+    expect(second).toEqual([expect.objectContaining({ type: "snapshot", rev: 1 })]);
   });
 });

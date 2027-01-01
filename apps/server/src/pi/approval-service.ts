@@ -15,6 +15,8 @@ export interface ApprovalConfig {
   oneTimeGrantTtlMs: number;
 }
 export const DEFAULT_APPROVAL_CONFIG: ApprovalConfig = { approvalTtlMs: 24 * 3_600_000, oneTimeGrantTtlMs: 3_600_000 };
+/** How long a sweep that failed waits before the next try. */
+const SWEEP_RETRY_MS = 60_000;
 
 export class ApprovalService {
   readonly #store: AppStore;
@@ -128,12 +130,18 @@ export class ApprovalService {
 
   /** Expires what is due, tells agents about denials and expiries not yet told, and arms the timer for the next expiry. */
   async sweep(): Promise<void> {
-    const expired = this.#approvals.expireDue();
-    for (const a of expired) this.#log.info("approval.expired", { approvalId: a.id, sessionId: a.sessionId });
-    // A parked call also wakes at its own deadline; this covers a Pi clock behind the app's.
-    await this.#wake(expired.flatMap((a) => this.#approvals.row(a.id) ?? []));
-    for (const row of this.#approvals.unnotified()) await this.#notify(row);
-    this.#arm();
+    let failed = true;
+    try {
+      const expired = this.#approvals.expireDue();
+      for (const a of expired) this.#log.info("approval.expired", { approvalId: a.id, sessionId: a.sessionId });
+      // A parked call also wakes at its own deadline; this covers a Pi clock behind the app's.
+      await this.#wake(expired.flatMap((a) => this.#approvals.row(a.id) ?? []));
+      for (const row of this.#approvals.unnotified()) await this.#notify(row);
+      failed = false;
+    } finally {
+      // A sweep that failed (a full disk) is tried again in a while; what it left is still due.
+      this.#arm(failed ? SWEEP_RETRY_MS : 0);
+    }
   }
 
   async start(): Promise<void> {
@@ -179,11 +187,12 @@ export class ApprovalService {
     }
   }
 
-  #arm(): void {
+  /** Arms the timer for the next expiry, or for `retryMs` from now after a sweep that failed. */
+  #arm(retryMs = 0): void {
     if (this.#stopped) return;
     if (this.#timer !== undefined) clearTimeout(this.#timer);
     this.#timer = undefined;
-    const next = this.#approvals.nextExpiry();
+    const next = retryMs > 0 ? this.#clock.now() + retryMs : this.#approvals.nextExpiry();
     if (next === undefined) return;
     // setTimeout caps at about 24.8 days; the TTL is far below that, but re-arm in slices to be safe.
     const wait = Math.min(Math.max(0, next - this.#clock.now()) + 5, 2 ** 31 - 1);

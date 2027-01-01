@@ -10,6 +10,7 @@ import type { SpaceService } from "../spaces/service.ts";
 import { type AppStore, type OutboxRow, parseWorkspace, REPORT_SUMMARY_MAX, SEEN_SUFFIX } from "../store/store.ts";
 import type { Clock } from "../util/clock.ts";
 import type { Logger } from "../util/log.ts";
+import { whenText } from "./schedule.ts";
 import type { SkillLookup } from "./spec.ts";
 import type { TriggerRow, TriggerRunRow, TriggerStore } from "./store.ts";
 
@@ -134,6 +135,20 @@ export class TriggerRunner {
       store.changed(trigger.id);
     });
     this.deliverNotes();
+  }
+
+  /**
+   * A one-time trigger whose time was missed by too much to run now. It has no later time that makes up for it, so the
+   * home chat and a notification say so, without waking the agent. Called inside the transaction that skips the run.
+   */
+  missedOnce(run: TriggerRunRow, trigger: TriggerRow, timeZone: string): void {
+    const action = this.#d.store.action(trigger);
+    const when = whenText(run.scheduled_at, timeZone);
+    const text =
+      action.kind === "notify"
+        ? `Missed reminder from ${when}: ${action.message}`
+        : `Missed: this was due ${when}, and Rei could not run it in time. It will not run again by itself.`;
+    this.#post(trigger, run, "notify", text, null);
   }
 
   #startSession(run: TriggerRunRow, trigger: TriggerRow): void {

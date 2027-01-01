@@ -150,6 +150,11 @@ export interface TreeRow {
   last_opened_at: number | null;
 }
 
+/** A notification as it waits in the outbox; `hiddenTitle` stays on the server and replaces the title while previews are hidden. */
+export interface QueuedNotifyPayload extends NotifyPayload {
+  hiddenTitle?: string;
+}
+
 export interface OutboxRow {
   id: number;
   request_id: string;
@@ -1398,6 +1403,8 @@ export class AppStore {
     sessionId: string;
     messageId?: string;
     title: string;
+    /** The title while previews are hidden, when `title` is text an agent wrote for this notification. */
+    hiddenTitle?: string;
     body: string;
     bodyIsMarkdown?: boolean;
     ring?: boolean;
@@ -1407,11 +1414,12 @@ export class AppStore {
       const text = t.replace(/\s+/g, " ").trim();
       return text.length > max ? `${text.slice(0, max - 1)}…` : text;
     };
-    const payload: NotifyPayload = {
+    const payload: QueuedNotifyPayload = {
       event: input.event,
       sessionId: input.sessionId,
       ...(input.messageId ? { messageId: input.messageId } : {}),
       title: flat(input.title, 80),
+      ...(input.hiddenTitle ? { hiddenTitle: flat(input.hiddenTitle, 80) } : {}),
       body: flat(input.bodyIsMarkdown ? replyPreview(input.body) : input.body, 200),
       ...(input.ring ? { ring: true } : {}),
       path: input.sessionId ? `#/s/${input.sessionId}` : "#/",

@@ -365,6 +365,8 @@ export class ViewService {
     let sent = false;
     const deliver = (event: SessionEvent) => {
       if (event.type === "snapshot") sent = true;
+      // The view is already being read for another watcher: what changed means nothing before the snapshot sent below.
+      else if (!sent && event.type !== "session.removed") return;
       listener(event);
     };
     hub.listeners.add(deliver);
@@ -386,6 +388,8 @@ export class ViewService {
         await next;
       }
       sendInitial();
+      // It could not be read (the recompute logged why): the client is told to try again, not left waiting.
+      if (!sent) throw new Error("The chat could not be read.");
     } catch (error) {
       done();
       throw error;

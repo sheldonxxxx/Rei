@@ -51,4 +51,17 @@ describe("context settings", () => {
     expect(() => updateContextSettings(store, { home: { maxTokens: 1.5 } })).toThrow(/maxTokens/);
     expect(readContextSettings(store).compaction).toEqual(DEFAULT_COMPACTION);
   });
+
+  it("saves nothing of a request whose home part is invalid", () => {
+    const store = fixture();
+    expect(() =>
+      updateContextSettings(store, {
+        compaction: { reserveTokens: 4000 },
+        modelOverrides: { "openai/gpt-x": { reserveTokens: 900 } },
+        home: { idleGapMinutes: 0 },
+      }),
+    ).toThrow(/idleGapMinutes/);
+    expect(readContextSettings(store).compaction).toEqual(DEFAULT_COMPACTION);
+    expect(readContextSettings(store).modelOverrides).toEqual({});
+  });
 });

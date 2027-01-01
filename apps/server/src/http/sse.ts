@@ -118,10 +118,10 @@ export function viewSseResponse(source: {
   pingMs?: number;
 }): Response {
   let cleanup = () => {};
+  let closed = false;
   const body = new ReadableStream<Uint8Array>(
     {
       async start(controller) {
-        let closed = false;
         let cleaned = false;
         let unwatchClose: (() => void) | undefined;
         let unsubscribe: (() => void) | undefined;
@@ -182,6 +182,8 @@ export function viewSseResponse(source: {
         }
       },
       cancel() {
+        // Marked first: a subscription that is still opening is dropped as soon as it has opened.
+        closed = true;
         cleanup();
       },
     },

@@ -420,4 +420,17 @@ describe("backupHealth", () => {
     release.resolve();
     await ending;
   });
+
+  it("goes no further than the bundle when Rei stops while it is being made", async () => {
+    fx = backupFixture();
+    const s = await ready(fx);
+    s.begin();
+    await s.start("manual");
+    await s.end();
+    expect(fx.restic.calls).not.toContain("backup");
+    expect(fx.db.get<{ status: string; error: string }>("SELECT status, error FROM backup_runs")).toMatchObject({
+      status: "failed",
+      error: expect.stringContaining("stopped"),
+    });
+  });
 });

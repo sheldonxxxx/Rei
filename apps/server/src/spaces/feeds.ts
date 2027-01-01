@@ -42,6 +42,8 @@ const RETRY_FIRST_MS = 60_000;
 const RETRY_LONGEST_MS = 24 * 3_600_000;
 /** With the waits below, a feed pauses once it has failed for about two days, so a day's outage never pauses one. */
 export const FEED_FAILURES_BEFORE_PAUSE = 8;
+/** Feeds synced at the same time on schedule; more that fall due together wait their turn. */
+const FEEDS_AT_ONCE = 4;
 
 /** The wait after `failures` failed tries in a row: 1, 4, 16 and 64 minutes, then 4, 17 and at most 24 hours. */
 export function feedRetryDelay(failures: number): number {
@@ -84,6 +86,11 @@ export class SpaceFeedRunner {
   readonly #log: Logger;
   #timer: ReturnType<typeof setInterval> | undefined;
   #running = new Set<string>();
+  /** Due feeds waiting for a place, how many are syncing on schedule, and who to tell when one is done. */
+  readonly #waiting = new Set<string>();
+  #syncing = 0;
+  #stopped = false;
+  readonly #free: (() => void)[] = [];
 
   constructor(deps: {
     store: AppStore;
@@ -102,6 +109,7 @@ export class SpaceFeedRunner {
 
   start(tickMs = 30_000): void {
     if (this.#timer) return;
+    this.#stopped = false;
     this.#timer = setInterval(() => {
       void this.tickDue();
     }, tickMs);
@@ -111,6 +119,7 @@ export class SpaceFeedRunner {
   stop(): void {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = undefined;
+    this.#stopped = true;
   }
 
   list(spaceId: string): SpaceFeed[] {
@@ -223,8 +232,26 @@ export class SpaceFeedRunner {
          AND COALESCE(f.next_attempt_at, f.last_synced_at + f.interval_sec * 1000, 0) <= ?`,
       now,
     );
-    const due = rows.filter((row) => !this.#running.has(row.id));
-    await Promise.allSettled(due.map((row) => this.#syncRow(row)));
+    const due = rows.filter((row) => !this.#running.has(row.id) && !this.#waiting.has(row.id));
+    await Promise.allSettled(due.map((row) => this.#syncWhenFree(row.id)));
+  }
+
+  /** Syncs a due feed once fewer than `FEEDS_AT_ONCE` are going, if it is still there and not paused by then. */
+  async #syncWhenFree(id: string): Promise<void> {
+    this.#waiting.add(id);
+    try {
+      while (this.#syncing >= FEEDS_AT_ONCE) await new Promise<void>((resolve) => this.#free.push(resolve));
+      this.#syncing++;
+    } finally {
+      this.#waiting.delete(id);
+    }
+    try {
+      const row = this.#db.get<SpaceFeedRow>("SELECT * FROM space_feeds WHERE id = ?", id);
+      if (row && row.status !== "paused" && !this.#stopped) await this.#syncRow(row);
+    } finally {
+      this.#syncing--;
+      this.#free.shift()?.();
+    }
   }
 
   #getFeed(spaceId: string, feedId: string): SpaceFeed {

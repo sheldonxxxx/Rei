@@ -340,6 +340,7 @@ export function checkFuture(schedule: Schedule, now: number): void {
     throw new Invalid("That time has already passed; pick a time in the future.");
 }
 
+/** What a patch can change besides `paused` and `spaceId` (there null means no Space, not that it was left out). */
 export const PATCH_KEYS = [
   "name",
   "start",

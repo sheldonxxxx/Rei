@@ -12,7 +12,7 @@ import { MODEL_AND_SCRIPTS, MODEL_ONLY } from "../pi/callers.ts";
 import { policyTool, type ToolCatalog, type ToolPolicy } from "../pi/policy-ext.ts";
 import type { AppStore, SessionRow } from "../store/store.ts";
 import { Invalid } from "../util/errors.ts";
-import { DIFF_MAX_LINES, unifiedDiff } from "./diff.ts";
+import { joinDiffs, unifiedDiff } from "./diff.ts";
 import { buildSkillMd, fileBytes, parseSkillMd, readFrontmatter, SKILL_MD, validateFiles } from "./parse.ts";
 import { writeSkillFiles } from "./prepare.ts";
 import type { SkillStore } from "./store.ts";
@@ -282,12 +282,7 @@ export function createSkillsExtension(deps: SkillToolsDeps): Extension {
             if (fileDiff) sections.push(fileDiff);
           }
         }
-        const joined = sections.join("\n");
-        const diffLines = joined ? joined.split("\n") : [];
-        const diff =
-          diffLines.length > DIFF_MAX_LINES
-            ? `${diffLines.slice(0, DIFF_MAX_LINES).join("\n")}\n… (${diffLines.length - DIFF_MAX_LINES} more lines not shown)`
-            : joined;
+        const diff = joinDiffs(sections);
         return {
           kind: "skill",
           op: existing ? "update" : "create",

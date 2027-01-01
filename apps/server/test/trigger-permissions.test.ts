@@ -304,4 +304,18 @@ describe("raising a trigger's level", () => {
     expect(evaluated.outside).toBe(true);
     expect(evaluated.decision.kind).toBe("ask");
   });
+
+  it("resuming a trigger together with a new Space is a change that asks, and both happen", async () => {
+    const s = await start();
+    const space = s.host.plane.spaces.create({ title: "Notes", context: { actorKind: "user", actorId: null } });
+    const t = makeTrigger(s);
+    triggers(s).store.setPaused(t.id, true, "user", { log: false });
+    const id = await chat(s);
+    await setProfile(s, id, "strict");
+    await say(s, id, tool("update_trigger", { id: t.id, paused: false, spaceId: space.space.id }));
+    const [a] = await waitPending(s, id);
+    expect(a).toMatchObject({ tool: "update_trigger", actionClass: "configure" });
+    await approve(s, id);
+    expect(triggers(s).store.get(t.id)).toMatchObject({ status: "active", spaceId: space.space.id });
+  });
 });

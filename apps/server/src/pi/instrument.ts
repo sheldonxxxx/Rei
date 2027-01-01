@@ -212,11 +212,15 @@ export function instrumentModels(inner: Models, deps: InstrumentDeps): Models {
           ),
         };
       deps.beforeCall?.();
+      const allOffered = offeredTools({ tools: context.tools ?? [], messages: context.messages });
+      // The built-in search stands in for the web_search tool, so only a call that offers that tool gets it: not the home
+      // chat, which does no work of its own, and not a compaction's summary.
       const native =
-        deps.nativeSearch?.(info) === true && model.provider === "openai" && model.api === "openai-responses";
-      const offered = offeredTools({ tools: context.tools ?? [], messages: context.messages })?.filter(
-        (name) => !(native && name === NATIVE_SEARCH_REPLACES),
-      );
+        allOffered?.includes(NATIVE_SEARCH_REPLACES) === true &&
+        deps.nativeSearch?.(info) === true &&
+        model.provider === "openai" &&
+        model.api === "openai-responses";
+      const offered = allOffered?.filter((name) => !(native && name === NATIVE_SEARCH_REPLACES));
       const step = deps.recorder.begin({
         sessionId: info.sessionId,
         runId: info.runId,

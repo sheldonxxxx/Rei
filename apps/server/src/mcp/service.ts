@@ -241,6 +241,33 @@ export class McpService {
     if (changed) this.#changed();
   }
 
+  /** A device signed out or was revoked: it cannot come back to lend these, so its connectors go with what was kept of them. */
+  removeDevice(deviceId: string): void {
+    let changed = false;
+    for (const [id, source] of this.#sources) {
+      if (source.deviceId !== deviceId) continue;
+      changed = true;
+      this.#sources.delete(id);
+      this.#dropClient(id);
+      this.#cache.delete(id);
+      this.#forget(id);
+      this.#d.log.info("connector.removed", { connectorId: id });
+    }
+    if (changed) this.#changed();
+  }
+
+  /** Deletes the settings, trust and grants kept for a connector that is gone. */
+  #forget(id: string): void {
+    this.#d.store.tx(() => {
+      this.#db.run("DELETE FROM connector_settings WHERE connector_id = ?", id);
+      this.#db.run("DELETE FROM tool_overrides WHERE connector_id = ?", id);
+      this.#d.store.metaSet(profileKey(id), null);
+      const prefix = readTrustPrefix(id);
+      this.#db.run("DELETE FROM meta WHERE substr(key, 1, ?) = ?", prefix.length, prefix);
+      this.#d.approvals.revokeDestinationsOf(MCP_GRANT_CONNECTOR, `${id}.`);
+    });
+  }
+
   #deviceConnector(id: string, s: DeviceSource): SourceConnector {
     return {
       id,
@@ -661,14 +688,7 @@ export class McpService {
     if (isDeviceId(id)) throw deviceOnly();
     await this.#gateway<void>("DELETE", `/mcp/connectors/${encodeURIComponent(id)}`);
     this.#cache.delete(id);
-    this.#d.store.tx(() => {
-      this.#db.run("DELETE FROM connector_settings WHERE connector_id = ?", id);
-      this.#db.run("DELETE FROM tool_overrides WHERE connector_id = ?", id);
-      this.#d.store.metaSet(profileKey(id), null);
-      const prefix = readTrustPrefix(id);
-      this.#db.run("DELETE FROM meta WHERE substr(key, 1, ?) = ?", prefix.length, prefix);
-      this.#d.approvals.revokeDestinationsOf(MCP_GRANT_CONNECTOR, `${id}.`);
-    });
+    this.#forget(id);
     this.#d.log.info("connector.removed", { connectorId: id });
     this.#changed(id);
   }

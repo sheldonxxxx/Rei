@@ -10,11 +10,26 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object
  */
 export function withNativeSearch(payload: unknown): unknown {
   if (!isObj(payload)) return payload;
+  const replaced = (t: unknown): boolean => isObj(t) && t.type === "function" && t.name === NATIVE_SEARCH_REPLACES;
   const tools = Array.isArray(payload.tools) ? payload.tools : [];
-  const kept = tools.filter((t) => !(isObj(t) && t.type === "function" && t.name === NATIVE_SEARCH_REPLACES));
+  const kept = tools.filter((t) => !replaced(t));
+  // Tools added during the conversation are items of the input.
+  const input = Array.isArray(payload.input)
+    ? payload.input.flatMap((item) => {
+        if (!isObj(item) || item.type !== "additional_tools" || !Array.isArray(item.tools)) return [item];
+        if (!item.tools.some(replaced)) return [item];
+        const rest = item.tools.filter((t) => !replaced(t));
+        return rest.length > 0 ? [{ ...item, tools: rest }] : [];
+      })
+    : undefined;
   if (!kept.some((t) => isObj(t) && t.type === "web_search")) kept.push({ type: "web_search" });
   const include = Array.isArray(payload.include) ? payload.include : [];
-  return { ...payload, tools: kept, include: include.includes(SOURCES) ? include : [...include, SOURCES] };
+  return {
+    ...payload,
+    ...(input ? { input } : {}),
+    tools: kept,
+    include: include.includes(SOURCES) ? include : [...include, SOURCES],
+  };
 }
 
 /** Whether an OpenAI Responses stream event indicates OpenAI's built-in web search tool ran. */

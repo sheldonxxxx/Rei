@@ -10,7 +10,7 @@ import {
   KNOWLEDGE_SKILL_NAME,
   SPACES_SKILL_ID,
 } from "../src/skills/builtins.ts";
-import { unifiedDiff } from "../src/skills/diff.ts";
+import { joinDiffs, unifiedDiff } from "../src/skills/diff.ts";
 import { buildSkillMd, parseSkillMd, readFrontmatter, toBase64, validateFiles } from "../src/skills/parse.ts";
 import { exportZip, importZip } from "../src/skills/zip.ts";
 import { Invalid } from "../src/util/errors.ts";
@@ -302,6 +302,18 @@ describe("unified diff", () => {
     expect(diff).toContain("+D");
     expect(diff).toContain(" c");
     expect(unifiedDiff("same", "same", "v1", "new")).toBe("");
+  });
+
+  it("joins the files' diffs so that a long one never hides another", () => {
+    const added = (path: string, lines: number) =>
+      unifiedDiff("", Array.from({ length: lines }, (_, i) => `${path} ${i}`).join("\n"), "/dev/null", path);
+    expect(joinDiffs([added("a", 3), added("b", 3)])).toBe(`${added("a", 3)}\n${added("b", 3)}`);
+    const long = joinDiffs([added("SKILL.md", 3000), added("scripts/run.sh", 20), added("scripts/z.sh", 900)]);
+    expect(long).toContain(added("scripts/run.sh", 20));
+    expect(long).toContain("+++ scripts/z.sh");
+    expect(long).toContain("+scripts/z.sh 100");
+    expect(long.match(/more lines not shown/g)).toHaveLength(2);
+    expect(long.split("\n").length).toBeLessThanOrEqual(402);
   });
 });
 

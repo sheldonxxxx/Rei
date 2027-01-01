@@ -1,5 +1,5 @@
 // A small line diff (longest common subsequence) in the unified format, for the card of a skill's new version.
-export const DIFF_MAX_LINES = 400;
+const DIFF_MAX_LINES = 400;
 const CONTEXT = 3;
 
 type Op = { t: " " | "-" | "+"; text: string };
@@ -43,7 +43,31 @@ function ops(a: string[], b: string[]): Op[] {
   return out;
 }
 
-/** "--- from", "+++ to" and hunks of changed lines with three lines of context; cut at 400 lines. Empty when nothing changed. */
+/** A file's diff cut at `max` lines, saying how many are left out. */
+function cut(lines: string[], max: number): string {
+  if (lines.length <= max) return lines.join("\n");
+  return `${lines.slice(0, max).join("\n")}\n… (${lines.length - max} more lines not shown)`;
+}
+
+/**
+ * The diffs of several files as one, cut at 400 lines in all. Short ones are shown whole and the long ones share what is
+ * left, so a long change to one file never pushes another file's change out of sight.
+ */
+export function joinDiffs(diffs: readonly string[]): string {
+  const files = diffs.map((d) => d.split("\n"));
+  const shown = new Map<string[], number>();
+  let left = DIFF_MAX_LINES;
+  [...files]
+    .sort((a, b) => a.length - b.length)
+    .forEach((lines, i) => {
+      const max = Math.min(lines.length, Math.max(4, Math.floor(left / (files.length - i))));
+      shown.set(lines, max);
+      left -= max;
+    });
+  return files.map((lines) => cut(lines, shown.get(lines)!)).join("\n");
+}
+
+/** "--- from", "+++ to" and hunks of changed lines with three lines of context. Empty when nothing changed. */
 export function unifiedDiff(before: string, after: string, from: string, to: string): string {
   if (before === after) return "";
   const all = ops(before.split("\n"), after.split("\n"));
@@ -77,7 +101,5 @@ export function unifiedDiff(before: string, after: string, from: string, to: str
     );
     for (const o of slice) lines.push(`${o.t}${o.text}`);
   }
-  if (lines.length > DIFF_MAX_LINES)
-    return `${lines.slice(0, DIFF_MAX_LINES).join("\n")}\n… (${lines.length - DIFF_MAX_LINES} more lines not shown)`;
   return lines.join("\n");
 }
