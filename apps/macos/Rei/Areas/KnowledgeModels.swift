@@ -129,6 +129,15 @@ struct KnowledgeDraft: Equatable {
     base = detail.page.revision
   }
 
+  /// What is left to save after `sent` was saved as `saved`: nil when nothing was typed since, otherwise this draft on
+  /// top of the saved revision.
+  func remaining(after sent: KnowledgeDraft, saved: KnowledgeDetail) -> KnowledgeDraft? {
+    guard self != sent else { return nil }
+    var next = self
+    next.base = saved.page.revision
+    return next
+  }
+
   func differs(from detail: KnowledgeDetail) -> Bool {
     if let source { return source != KnowledgeDraft(detail).serialized }
     return title != detail.page.title || description != detail.page.description || body != detail.body
@@ -158,6 +167,29 @@ struct KnowledgeDraft: Equatable {
     header += "tags: [" + tags.map(quote).joined(separator: ", ") + "]\n"
     return "---\n" + header + "---\n" + body
   }
+}
+
+/// Ticks are saved one after another. One made on a revision that an earlier tick of ours replaced goes on top of the
+/// result; a change by anyone else is still refused by the server, because the task's place may have moved.
+struct KnowledgeTicks {
+  private var ours: Set<Double> = []
+  private var newest: Double = 0
+
+  /// The revision to save a tick against, made while the page showed `shown`.
+  mutating func base(shown: Double) -> Double {
+    if !ours.contains(shown) {
+      ours = [shown]
+      newest = shown
+    }
+    return newest
+  }
+
+  mutating func saved(_ revision: Double) {
+    ours.insert(revision)
+    newest = revision
+  }
+
+  mutating func refused() { ours = [] }
 }
 
 enum KnowledgeSourceParser {

@@ -29,6 +29,25 @@ struct MarkdownBlock: Identifiable, Equatable {
   /// For a callout: its kind as written (`note`, `tip`, `warning` …), lowercased.
   var note = ""
 
+  /// The marks around a footnote's number in a block's text. Private-use characters, so brackets the writer typed stay
+  /// as they are.
+  static let noteOpen: Character = "\u{E000}"
+  static let noteClose: Character = "\u{E001}"
+
+  /// A `#` heading and its text, without the closing marks. Walks the line once, so a long one stays quick.
+  static func heading(_ line: String) -> (level: Int, text: String)? {
+    var rest = Substring(line)
+    for _ in 0..<3 where rest.first == " " { rest.removeFirst() }
+    let level = rest.prefix { $0 == "#" }.count
+    guard (1...6).contains(level) else { return nil }
+    rest = rest.dropFirst(level)
+    guard rest.first?.isWhitespace == true else { return nil }
+    rest = Substring(rest.trimmingCharacters(in: .whitespacesAndNewlines))
+    guard !rest.isEmpty else { return nil }
+    while rest.last == "#" { rest.removeLast() }
+    return (level, rest.trimmingCharacters(in: .whitespaces))
+  }
+
   static func parse(_ source: String) -> [Self] {
     let lines = source.components(separatedBy: "\n")
     var blocks: [Self] = []
@@ -75,8 +94,8 @@ struct MarkdownBlock: Identifiable, Equatable {
         }
         notes[String(note.1)] = text
         labels.append(String(note.1))
-      } else if let heading = line.firstMatch(of: /^ {0,3}(#{1,6})\s+(.+?)\s*#*$/) {
-        add("h", String(heading.2), String(heading.1.count))
+      } else if let found = Self.heading(line) {
+        add("h", found.text, String(found.level))
       } else if line.wholeMatch(of: /\s*(?:-{3,}|\*{3,}|_{3,})\s*/) != nil {
         add("hr", "")
       } else if line.hasPrefix(">") {
@@ -150,10 +169,10 @@ struct MarkdownBlock: Identifiable, Equatable {
           if !order.contains(key) { order.append(key) }
           edits.append((match.range, (order.firstIndex(of: key) ?? 0) + 1))
         }
-        for (range, n) in edits.reversed() { blocks[i].text.replaceSubrange(range, with: "〔\(n)〕") }
+        for (range, n) in edits.reversed() { blocks[i].text.replaceSubrange(range, with: "\(noteOpen)\(n)\(noteClose)") }
       }
       order += labels.filter { !order.contains($0) }
-      add("footnotes", order.enumerated().map { i, key in "〔\(i+1)〕 " + (notes[key] ?? "") }.joined(separator: "\n"))
+      add("footnotes", order.enumerated().map { i, key in "\(noteOpen)\(i+1)\(noteClose) " + (notes[key] ?? "") }.joined(separator: "\n"))
     }
     return blocks
   }

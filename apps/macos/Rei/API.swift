@@ -2,6 +2,8 @@ import Foundation
 
 enum ClientError: LocalizedError {
   case address, incompatible, serverOutdated, resync, removed, expired
+  /// The server has no such thing (404).
+  case missing(String)
   case server(String)
 
   var errorDescription: String? {
@@ -13,9 +15,25 @@ enum ClientError: LocalizedError {
     case .resync: "The chat stream was interrupted."
     case .removed: "This chat is no longer available."
     case .expired: "Your session expired. Sign in again."
-    case .server(let message): message
+    case .missing(let message), .server(let message): message
     }
   }
+}
+
+/// How long to wait before the next try of a connection: 1, 2, 4 … seconds up to `most`, from the start again once one
+/// worked.
+struct Backoff: Sendable {
+  let most: Int
+  private var next = 1
+
+  init(most: Int) { self.most = most }
+
+  mutating func wait() -> Int {
+    defer { next = min(most, next * 2) }
+    return next
+  }
+
+  mutating func worked() { next = 1 }
 }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate {
@@ -104,7 +122,8 @@ struct API: Sendable {
     }
     if status == 426 { throw ClientError.incompatible }
     guard (200..<300).contains(status) else {
-      throw ClientError.server(failure?.message ?? "Rei returned HTTP \(status). Check the server address.")
+      let message = failure?.message ?? "Rei returned HTTP \(status). Check the server address."
+      throw status == 404 ? ClientError.missing(message) : ClientError.server(message)
     }
   }
 

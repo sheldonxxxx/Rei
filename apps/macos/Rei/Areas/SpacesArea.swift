@@ -76,6 +76,7 @@ struct SpacesArea: View {
       if let id = note.object as? String { open = id }
     }
     .task(id: "\(shelf.rawValue)|\(query)|\(tag ?? "")|\(reload)") { await load() }
+    .onChange(of: model.spaceChanges.total) { reload += 1 }
     .task(id: reload) {
       if let result = try? await model.api.call("spaces/tags") { tags = result["tags"].list.map(\.text) }
     }
@@ -313,7 +314,7 @@ struct SpaceView: View {
         }
       }
     }
-    .task { await load() }
+    .task(id: model.spaceChanges.version(of: id)) { await load() }
     .sheet(isPresented: $editing) {
       if let detail { SpaceEditSheet(space: detail.raw["space"], model: model) { apply($0) } }
     }
@@ -367,7 +368,7 @@ struct SpaceView: View {
       }
       return AnyView(
         SurfaceCard(surface: surface, model: model, space: true, refresh: { Task { await load() } }, host: host, hideHeader: true)
-          .id(space.revision))
+          .id(space.id))
     }
   }
 
@@ -377,7 +378,8 @@ struct SpaceView: View {
     do {
       let result = try await model.api.call("spaces/\(id.segment)")
       let next = try SpaceDetailData(result["space"])
-      show(next)
+      // A change of ours may have been answered while this was on its way: never go back to an older revision.
+      if next.space.revision >= (detail?.space.revision ?? 0) { show(next) }
       loadError = nil
       if next.space.hasUnreadChanges {
         _ = try? await model.api.call("spaces/\(id.segment)/viewed", method: "POST", body: [:])
@@ -453,7 +455,7 @@ struct SpaceView: View {
 
   private func export(_ format: String) {
     let title = detail?.space.title ?? "Space"
-    saveFile(model, path: "spaces/\(id.segment)/export?format=\(format)", name: title + "." + format)
+    saveFile(model, path: "spaces/\(id.segment)/export", query: ["format": format], name: title + "." + format)
   }
 }
 

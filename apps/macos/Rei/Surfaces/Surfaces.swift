@@ -101,9 +101,11 @@ struct SurfaceCard: View {
   private func rebuild() {
     let message = surface["message"]["createSurface"]
     let resolved = host ?? fallbackHost
-    engine = SurfaceEngine(
+    let next = SurfaceEngine(
       surface: surface, data: message["dataModel"] == .null ? [:] : message["dataModel"], host: resolved,
       model: model, open: { address in link = SurfaceLink.open(address, model: model) })
+    if let engine { next.keepInput(of: engine) }
+    engine = next
     error = nil
   }
 
@@ -151,7 +153,11 @@ private struct SurfacePaper: ViewModifier {
 final class SurfaceEngine {
   let surface: Value
   let byId: [String: Value]
+  /// The data as the server sent it, and as it shows with what the reader typed.
+  private let base: Value
   var data: Value
+  /// What the reader typed and has not sent, by path.
+  private var inputs: [String: LocalInput] = [:]
   /// Inputs whose check messages show: touched by the reader, or revealed by Next or Submit.
   var shown: Set<String> = []
   let host: SurfaceHost
@@ -163,6 +169,7 @@ final class SurfaceEngine {
   ) {
     self.surface = surface
     self.model = model
+    base = data
     self.data = data
     self.host = host
     self.open = open
@@ -175,12 +182,40 @@ final class SurfaceEngine {
     (host.send != nil || host.mutate != nil) && ["idle", "live", ""].contains(surface["state"].text)
   }
 
-  func set(_ path: String, _ value: Value) { data.write(path, value: value) }
+  /// A reader's own input: it stays through later revisions until it is sent or someone else changes that value.
+  func set(_ path: String, _ value: Value, input: LocalInput) {
+    data.write(path, value: value)
+    inputs[path] = input
+  }
+
+  /// The reader's input at `path` was sent.
+  func sent(_ path: String) { inputs = LocalInput.without(inputs, sent: [path]) }
+
+  /// Carries the unsent input of the revision shown before over to this one.
+  func keepInput(of older: SurfaceEngine) {
+    guard older.surface["surfaceId"] == surface["surfaceId"] else { return }
+    (data, inputs) = LocalInput.kept(
+      older.inputs, shown: older.data, before: older.base, after: base, components: byId)
+    shown = older.shown.intersection(inputs.values.flatMap { [$0.key, $0.component] })
+  }
 
   /// Sends a button's or form's event: a direct Space change for `rei:mutate`, otherwise an A2UI action.
   func send(source: String, event: Value, scope: String?, index: Int?) async throws {
     let now = data
     let name = event["name"].text
+    // What goes along counts as sent, before the answer brings a new revision; a send that fails takes that back.
+    let unsent = inputs
+    let paths = LocalInput.sentPaths(event["context"], scope: scope)
+    inputs = LocalInput.without(inputs, sent: paths)
+    do { try await deliver(source: source, event: event, name: name, now: now, scope: scope, index: index) } catch {
+      inputs.merge(unsent) { typed, _ in typed }
+      throw error
+    }
+  }
+
+  private func deliver(
+    source: String, event: Value, name: String, now: Value, scope: String?, index: Int?
+  ) async throws {
     if name == "rei:mutate", let mutate = host.mutate {
       let raw = event["context"]
       var op: Value = ["op": now.dynamic(raw["op"], scope: scope, index: index)]
@@ -470,6 +505,7 @@ private struct SurfaceButton: View {
       }
       InlineError(message: error)
     }
+    .onChange(of: engine.surface["revision"]) { if engine.host.mutate != nil { sent = false } }
   }
 
   private func press(event: Value, mutate: Bool) async {
@@ -541,7 +577,9 @@ private struct SurfaceInput: View {
   }
 
   private func set(_ value: Value) {
-    if let binding { engine.set(binding, value) }
+    guard let binding else { return }
+    engine.set(
+      binding, value, input: LocalInput(component: c["id"].text, binding: c["value"]["@path"].text, key: key))
   }
   private func touch() { engine.shown.insert(key) }
 
@@ -550,6 +588,7 @@ private struct SurfaceInput: View {
     touch()
     guard let binding, let mutate = engine.host.mutate else { return }
     mutateError = nil
+    engine.sent(binding)
     Task {
       do { try await mutate(["op": "set", "path": .string(binding), "value": .bool(next)]) } catch {
         set(.bool(previous))
@@ -674,6 +713,9 @@ private struct SurfaceStepsForm: View {
   @State private var error: String?
   @State private var sentValues: Value?
 
+  /// A Space stays open through its revisions: a form that was sent there can be used again once the Space changed.
+  private var reusable: Bool { engine.host.mutate != nil }
+
   var body: some View {
     let steps = c["steps"].list
     let event = c["action"]["event"]
@@ -721,6 +763,11 @@ private struct SurfaceStepsForm: View {
           InlineError(message: error)
         }
       }
+      .onChange(of: engine.surface["revision"]) {
+        guard reusable, sentValues != nil else { return }
+        sentValues = nil
+        at = 0
+      }
     }
   }
 
@@ -748,8 +795,9 @@ private struct SurfaceStepsForm: View {
     error = nil
     defer { busy = false }
     do {
+      let values = engine.data.context(event["context"])
       try await engine.send(source: c["id"].text, event: event, scope: nil, index: nil)
-      sentValues = engine.data.context(event["context"])
+      if reusable && event["name"] == "rei:mutate" { at = 0 } else { sentValues = values }
     } catch { self.error = surfaceError(error) }
   }
 }

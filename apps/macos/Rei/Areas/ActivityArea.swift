@@ -11,6 +11,11 @@ struct ActivityArea: View {
   @State private var error: String?
   @State private var busy = false
   @State private var reload = 0
+  @State private var loadingMore = false
+  /// What the rows shown were loaded for.
+  @State private var loaded = ""
+
+  private var key: String { "\(kind)|\(status)|\(reload)" }
 
   static let kinds = ["memory.review": "Memory review", "session.title": "Chat title"]
   static let statuses = ["", "queued", "running", "succeeded", "no_changes", "skipped", "failed", "cancelled"]
@@ -67,14 +72,15 @@ struct ActivityArea: View {
             ForEach(jobs, key: "id") { job in row(job) }
           }
           if let next {
-            Button("Load More") { Task { await load(before: next) } }.buttonStyle(.link)
+            Button(loadingMore ? "Loading…" : "Load More") { Task { await loadMore(before: next) } }
+              .buttonStyle(.link).disabled(loadingMore)
           }
         }
       } else {
         ProgressView().frame(maxWidth: .infinity, minHeight: 160)
       }
     }
-    .task(id: "\(kind)|\(status)|\(reload)") { await load() }
+    .task(id: key) { await load() }
   }
 
   private func row(_ job: Value) -> some View {
@@ -110,17 +116,38 @@ struct ActivityArea: View {
     .overlay(alignment: .bottom) { Divider() }
   }
 
-  private func load(before: String? = nil) async {
+  private var filters: [String: String] {
     var query: [String: String] = [:]
     if !kind.isEmpty { query["kind"] = kind }
     if !status.isEmpty { query["status"] = status }
-    if let before { query["before"] = before }
+    return query
+  }
+
+  private func load() async {
+    let asked = key
     do {
-      let result = try await model.api.call("background", query: query)
-      jobs = before == nil ? result["jobs"].list : (jobs ?? []) + result["jobs"].list
+      let result = try await model.api.call("background", query: filters)
+      try Task.checkCancellation()
+      jobs = result["jobs"].list
       next = result["next"] == .null ? nil : result["next"].text
+      loaded = asked
       error = nil
     } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+  }
+
+  private func loadMore(before: String) async {
+    let asked = key
+    guard loaded == asked, !loadingMore else { return }
+    loadingMore = true
+    defer { loadingMore = false }
+    do {
+      let result = try await model.api.call("background", query: filters.merging(["before": before]) { _, new in new })
+      // Other filters, or a fresh list, are showing by now: this page is not part of them.
+      guard key == asked, loaded == asked, next == before else { return }
+      jobs = (jobs ?? []) + result["jobs"].list
+      next = result["next"] == .null ? nil : result["next"].text
+      error = nil
+    } catch { if key == asked { self.error = error.localizedDescription } }
   }
 
   private func retry(_ id: String) async {

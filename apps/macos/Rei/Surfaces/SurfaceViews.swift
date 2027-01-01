@@ -756,7 +756,8 @@ struct SurfaceBoardNode: View {
             .paper(Ink.inset, edge: target == id ? Ink.accent : Ink.divider)
             .accessibilityElement(children: .contain).accessibilityLabel(column["title"].text)
             .dropDestination(for: String.self) { dropped, _ in
-              guard movable, let raw = dropped.first, let i = Int(raw), items.indices.contains(i),
+              guard movable, let drag = dropped.first.flatMap({ BoardDrag($0) }),
+                let i = drag.index(in: items, surface: engine.surface["surfaceId"].text, path: itemsPath),
                 items[i]["columnId"].plain != id
               else { return false }
               Task { await move(i, to: id, path: itemsPath) }
@@ -794,7 +795,7 @@ struct SurfaceBoardNode: View {
     .padding(10).frame(maxWidth: .infinity, alignment: .leading).paper()
     .opacity(moving == i ? 0.6 : 1)
     if movable {
-      view.draggable(String(i)) {
+      view.draggable(BoardDrag(surface: engine.surface["surfaceId"].text, path: path ?? "", item: item).text) {
         Text(item["title"].text).padding(8).background(Ink.card, in: RoundedRectangle(cornerRadius: 8))
       }
     } else {
@@ -831,11 +832,10 @@ struct SurfacePageEmbed: View {
     var start: Int?
     var level = 0
     for (i, line) in lines.enumerated() {
-      guard let m = line.wholeMatch(of: /(#{1,6})\s+(.+?)\s*/) else { continue }
-      let heading = String(m.output.2).trimmingCharacters(in: .whitespaces).lowercased()
-      if heading == target || heading.contains(target) {
+      guard line.hasPrefix("#"), let found = MarkdownBlock.heading(line) else { continue }
+      if found.text.lowercased().contains(target) {
         start = i
-        level = m.output.1.count
+        level = found.level
         break
       }
     }

@@ -183,3 +183,86 @@ extension Value {
     }
   }
 }
+
+// MARK: - Unsent input
+
+/// What the reader typed or picked on a surface and has not sent, by the path its value goes to. The same rules as web's
+/// `localInput.ts`.
+struct LocalInput: Equatable {
+  /// The component it was typed in, and its binding as the component writes it.
+  let component, binding: String
+  /// The input as the surface draws it (its row and id), whose check messages show.
+  let key: String
+
+  /// A surface's data after a new revision: the new data, with the reader's unsent input put back where its component
+  /// is still there and nobody else changed that value.
+  static func kept(
+    _ inputs: [String: LocalInput], shown: Value, before: Value, after: Value, components: [String: Value]
+  ) -> (data: Value, inputs: [String: LocalInput]) {
+    var data = after
+    var kept: [String: LocalInput] = [:]
+    for (path, input) in inputs {
+      guard components[input.component]?["value"]["@path"].text == input.binding, before.read(path) == after.read(path),
+        sameRows(path, before, after)
+      else { continue }
+      data.write(path, value: shown.read(path))
+      kept[path] = input
+    }
+    return (data, kept)
+  }
+
+  /// Whether every list row on the way to `path` is still the row it was, by its content or its id.
+  private static func sameRows(_ path: String, _ before: Value, _ after: Value) -> Bool {
+    let parts = path.split(separator: "/").map(String.init)
+    for i in parts.indices where before.read("/" + parts[..<i].joined(separator: "/")).isArray {
+      let row = "/" + parts[...i].joined(separator: "/")
+      let was = before.read(row), now = after.read(row)
+      if was != now && (was["id"] == .null || was["id"] != now["id"]) { return false }
+    }
+    return true
+  }
+
+  /// The data paths an action sends (its context's bindings), so the reader's input there counts as sent.
+  static func sentPaths(_ context: Value, scope: String?) -> [String] {
+    if case .string(let path)? = context.fields["@path"] { return [Value.absolute(path, scope: scope)] }
+    return (context.list + Array(context.fields.values)).flatMap { sentPaths($0, scope: scope) }
+  }
+
+  /// The inputs left when everything at, above or under `paths` is sent.
+  static func without(_ inputs: [String: LocalInput], sent paths: [String]) -> [String: LocalInput] {
+    inputs.filter { path, _ in
+      !paths.contains { $0 == "/" || $0 == path || path.hasPrefix($0 + "/") || $0.hasPrefix(path + "/") }
+    }
+  }
+}
+
+// MARK: - Board drags
+
+/// What a board card carries while it is dragged: the board it is from and the item it is, not only its place, which
+/// another board has too and which changes when the board does.
+struct BoardDrag: Codable, Equatable {
+  let surface, path: String
+  let item: Value
+
+  init(surface: String, path: String, item: Value) {
+    self.surface = surface
+    self.path = path
+    self.item = item
+  }
+
+  /// Read from a dropped text; nil for anything that is not a board card.
+  init?(_ text: String) {
+    guard let drag = try? JSONDecoder().decode(Self.self, from: Data(text.utf8)) else { return nil }
+    self = drag
+  }
+
+  var text: String { (try? JSONEncoder().encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+
+  /// Where the card is on a board now: nil when it is from another board, gone, or not the only one like it.
+  func index(in items: [Value], surface: String, path: String?) -> Int? {
+    guard surface == self.surface, path == self.path else { return nil }
+    let id = item["id"]
+    let matches = items.indices.filter { id == .null ? items[$0] == item : items[$0]["id"] == id }
+    return matches.count == 1 ? matches[0] : nil
+  }
+}

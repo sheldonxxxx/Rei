@@ -362,11 +362,11 @@ struct RecordDetails: View {
 }
 
 @MainActor
-func saveFile(_ model: Workspace, path: String, name: String) {
+func saveFile(_ model: Workspace, path: String, query: [String: String] = [:], name: String) {
   let panel = NSSavePanel()
   panel.nameFieldStringValue = (name as NSString).lastPathComponent
   guard panel.runModal() == .OK, let url = panel.url else { return }
   Task {
-    do { try await model.api.download(path, to: url) } catch { model.report(error) }
+    do { try await model.api.download(path, to: url, query: query) } catch { model.report(error) }
   }
 }

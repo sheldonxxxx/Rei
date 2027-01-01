@@ -80,6 +80,11 @@ final class LinkController {
         self?.envStreams.terminateAll()
       }
     }
+    NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.client.checkConnection() }
+    }
     client.handle("mcp") { [weak self] channel, method, params in
       guard let self else { throw CancellationError() }
       return try await self.mcp.call(channel, method, params)

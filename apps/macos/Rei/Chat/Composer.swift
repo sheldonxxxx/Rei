@@ -693,13 +693,16 @@ extension Composer {
         pickerData.skills = result["skills"].list
       }
     } else if pickerData.loadedFor != id {
-      pickerData.loadedFor = id
       async let connectors = try? model.api.call("connectors")
       async let pages = try? model.api.call("knowledge/tree")
       async let spaces = try? model.api.call("spaces", query: ["status": "active"])
-      pickerData.connectors = await connectors?["connectors"].list ?? []
-      pickerData.pages = await pages?["pages"].list ?? []
-      pickerData.spaces = await spaces?["spaces"].list ?? []
+      let found = await (connectors, pages, spaces)
+      // The list closed first: nothing was learned, so the next one asks again.
+      guard !Task.isCancelled else { return }
+      if let connectors = found.0 { pickerData.connectors = connectors["connectors"].list }
+      if let pages = found.1 { pickerData.pages = pages["pages"].list }
+      if let spaces = found.2 { pickerData.spaces = spaces["spaces"].list }
+      if found.0 != nil && found.1 != nil && found.2 != nil { pickerData.loadedFor = id }
     }
     if let current = self.picker { open(current) }
   }

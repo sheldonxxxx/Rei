@@ -88,31 +88,47 @@ struct PaneTabs<Tab: Hashable, Content: View>: View {
 
 // MARK: - Loading
 
-/// Loads a value once per `id` and shows loading, failure (with Try again) and the content.
+/// Loads a value once per `id` and shows loading, failure (with Try again) and the content. A later load that fails
+/// says so above the content that is still there; another `id` starts empty.
 struct Loaded<ID: Equatable, Content: View>: View {
   var id: ID
+  /// Loads the same thing again when it changes, with the content kept meanwhile.
+  var refresh = 0
   let load: () async throws -> Value
   @ViewBuilder var content: (Value, _ reload: @escaping () -> Void) -> Content
   @State private var value: Value?
+  /// What `value` was loaded for.
+  @State private var loaded: ID?
   @State private var error: String?
   @State private var attempt = 0
 
   var body: some View {
     Group {
-      if let value {
-        content(value) { attempt += 1 }
+      if let value, loaded == id {
+        VStack(alignment: .leading, spacing: 10) {
+          if let error {
+            HStack(alignment: .firstTextBaseline) {
+              InlineError(message: error)
+              Spacer(minLength: 8)
+              Button("Try Again") { attempt += 1 }
+            }.padding(.horizontal, 20).padding(.top, 10)
+          }
+          content(value) { attempt += 1 }
+        }
       } else if let error {
         FailureState(message: error) { attempt += 1 }
       } else {
         ProgressView().frame(maxWidth: .infinity, minHeight: 120)
       }
     }
-    .task(id: Key(id: id, attempt: attempt)) {
-      error = nil
+    .task(id: Key(id: id, attempt: attempt + refresh)) {
+      if loaded != id { error = nil }
       do {
         let result = try await load()
         try Task.checkCancellation()
         value = result
+        loaded = id
+        error = nil
       } catch {
         if !Task.isCancelled { self.error = error.localizedDescription }
       }

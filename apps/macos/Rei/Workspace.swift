@@ -1,6 +1,23 @@
 import Foundation
 import Observation
 
+/// Counts the changes the server announces, by item, so an open view can tell when its own item changed.
+struct ChangeLog: Equatable {
+  /// Every change, of any item.
+  private(set) var total = 0
+  private var all = 0
+  private var each: [String: Int] = [:]
+
+  /// A change of one item, or of any of them when none is named.
+  mutating func note(_ id: String = "") {
+    total += 1
+    if id.isEmpty { all += 1 } else { each[id, default: 0] += 1 }
+  }
+
+  /// Rises whenever the item may have changed.
+  func version(of id: String) -> Int { all + each[id, default: 0] }
+}
+
 @MainActor @Observable
 final class Workspace: Identifiable {
   let id = UUID()
@@ -53,6 +70,9 @@ final class Workspace: Identifiable {
   private var refreshID = UUID()
   private var catalogVersion = 0
   private var runningSessions = Set<String>()
+  private var heardEvent = false
+  private(set) var spaceChanges = ChangeLog()
+  private(set) var knowledgeChanges = ChangeLog()
 
   init(api: API, directory: Directory, chats: [Chat]) {
     self.api = api
@@ -285,7 +305,7 @@ final class Workspace: Identifiable {
   }
 
   func listen(notify: @escaping @MainActor @Sendable (String, String) -> Void) async {
-    var delay = 1
+    var backoff = Backoff(most: 15)
     if let response = try? await api.call("devices/current/notifications") { categories = response["categories"] }
     while !Task.isCancelled {
       do {
@@ -297,8 +317,10 @@ final class Workspace: Identifiable {
         return
       } catch {
         guard !Task.isCancelled else { return }
-        try? await Task.sleep(for: .seconds(delay))
-        delay = min(15, delay * 2)
+        // It worked for a while: the next try comes soon, however long the last outage was.
+        if heardEvent { backoff.worked() }
+        heardEvent = false
+        try? await Task.sleep(for: .seconds(backoff.wait()))
       }
     }
   }
@@ -310,8 +332,12 @@ final class Workspace: Identifiable {
 
   func update(_ event: Value, notify: @MainActor @Sendable (String, String) -> Void = { _, _ in }) {
     catalogVersion &+= 1
+    heardEvent = true
     switch event["type"].text {
     case "snapshot":
+      // A new connection: anything may have changed while there was none.
+      spaceChanges.note()
+      knowledgeChanges.note()
       if let all = try? event["sessions"].decoded([Chat].self) {
         chats = all
         runningSessions = Set(all.filter { $0.status == "running" }.map(\.id))
@@ -398,7 +424,10 @@ final class Workspace: Identifiable {
           }
         }
       }
-    case "spaces.changed": Task { await loadPins() }
+    case "spaces.changed":
+      spaceChanges.note(event["spaceId"].text)
+      Task { await loadPins() }
+    case "knowledge.changed": knowledgeChanges.note(event["pageId"].text)
     case "agent.upserted":
       if let agent = try? event["agent"].decoded(Agent.self) {
         if let index = agents.firstIndex(where: { $0.id == agent.id }) {

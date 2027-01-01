@@ -26,6 +26,8 @@ struct KnowledgePageView: View {
   @State private var trashing = false
   @State private var history = false
   @State private var reload = 0
+  @State private var ticks = KnowledgeTicks()
+  @State private var ticking: Task<Void, Never>?
 
   private var route: KnowledgeRoute { KnowledgeRoute.shared }
 
@@ -44,6 +46,10 @@ struct KnowledgePageView: View {
               editing = false
               treeChanged()
             },
+            savedPart: { next in
+              self.detail = next
+              treeChanged()
+            },
             cancel: {
               route.drafts[id] = nil
               editing = false
@@ -57,7 +63,7 @@ struct KnowledgePageView: View {
         ProgressView("Opening page…").frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
-    .task(id: reload) { await load() }
+    .task(id: "\(reload)|\(model.knowledgeChanges.version(of: id))") { await load() }
     .onAppear { if startEditing || route.drafts[id] != nil { editing = true } }
     .sheet(isPresented: $moving) {
       if let detail {
@@ -135,7 +141,7 @@ struct KnowledgePageView: View {
             Button("Write It", systemImage: "pencil") { editing = true }
           } else {
             Reading(text: detail.body, model: model, tick: { index, done in
-              Task { await toggleTask(index, done) }
+              toggleTask(index, done, shown: detail.page.revision)
             }, anchor: anchor)
             .font(.system(size: 16)).textSelection(.enabled)
           }
@@ -240,11 +246,16 @@ struct KnowledgePageView: View {
     do {
       let result = try await model.api.call("knowledge/pages/\(id.segment)")
       try Task.checkCancellation()
-      detail = try result.decoded(KnowledgeDetail.self)
+      show(try result.decoded(KnowledgeDetail.self))
       loadError = nil
     } catch {
       if !Task.isCancelled { loadError = error.localizedDescription }
     }
+  }
+
+  /// A change of ours may have been answered while a load was on its way: never go back to an older revision.
+  private func show(_ next: KnowledgeDetail) {
+    if next.page.revision >= (detail?.page.revision ?? 0) { detail = next }
   }
 
   private func patch(_ body: Value) async -> Bool {
@@ -252,7 +263,7 @@ struct KnowledgePageView: View {
     defer { busy = false }
     do {
       let result = try await model.api.call("knowledge/pages/\(id.segment)", method: "PATCH", body: body)
-      detail = try result.decoded(KnowledgeDetail.self)
+      show(try result.decoded(KnowledgeDetail.self))
       error = nil
       return true
     } catch {
@@ -265,8 +276,25 @@ struct KnowledgePageView: View {
     if await patch(body) { treeChanged() }
   }
 
-  private func toggleTask(_ index: Int, _ done: Bool) async {
-    _ = await patch(["task": ["index": .number(Double(index)), "done": .bool(done)]])
+  private func toggleTask(_ index: Int, _ done: Bool, shown: Double) {
+    let earlier = ticking
+    ticking = Task {
+      await earlier?.value
+      let base = ticks.base(shown: shown)
+      do {
+        let result = try await model.api.call(
+          "knowledge/pages/\(id.segment)", method: "PATCH",
+          body: ["task": ["index": .number(Double(index)), "done": .bool(done)], "baseRevision": .number(base)])
+        let next = try result.decoded(KnowledgeDetail.self)
+        ticks.saved(next.page.revision)
+        show(next)
+        error = nil
+      } catch {
+        ticks.refused()
+        self.error = error.localizedDescription
+        reload += 1
+      }
+    }
   }
 
   private func trash() async {
@@ -287,6 +315,8 @@ private struct KnowledgePageEditor: View {
   let wide: Bool
   @Binding var draft: KnowledgeDraft
   let saved: (KnowledgeDetail) -> Void
+  /// Saved, but more was typed meanwhile: the editor stays open with the rest.
+  let savedPart: (KnowledgeDetail) -> Void
   let cancel: () -> Void
 
   enum Mode: String { case write, split, preview }
@@ -313,7 +343,7 @@ private struct KnowledgePageEditor: View {
         Button(draft.source == nil ? "Edit Markdown Source" : "Edit Properties and Body") { toggleSource() }
           .buttonStyle(.link)
         Button("Cancel") { if dirty { discarding = true } else { cancel() } }
-          .keyboardShortcut(.cancelAction)
+          .keyboardShortcut(.cancelAction).disabled(busy)
         Button(busy ? "Saving…" : "Save") { Task { await save() } }
           .buttonStyle(.borderedProminent).keyboardShortcut("s")
           .disabled(busy || newer != nil || !dirty
@@ -434,6 +464,7 @@ private struct KnowledgePageEditor: View {
     busy = true
     error = nil
     defer { busy = false }
+    let sent = draft
     var body: Value = ["baseRevision": .number(draft.base)]
     if let source = draft.source {
       body["sourceMarkdown"] = .string(source)
@@ -445,7 +476,13 @@ private struct KnowledgePageEditor: View {
     }
     do {
       let result = try await model.api.call("knowledge/pages/\(detail.page.id.segment)", method: "PUT", body: body)
-      saved(try result.decoded(KnowledgeDetail.self))
+      let next = try result.decoded(KnowledgeDetail.self)
+      if let rest = draft.remaining(after: sent, saved: next) {
+        draft = rest
+        savedPart(next)
+      } else {
+        saved(next)
+      }
     } catch {
       // A save against an older revision is a conflict: show who changed it and keep the edit.
       if let current = try? await model.api.call("knowledge/pages/\(detail.page.id.segment)"),

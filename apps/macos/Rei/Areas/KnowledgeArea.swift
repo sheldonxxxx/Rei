@@ -115,6 +115,7 @@ struct KnowledgeArea: View {
     }
     .background(Ink.canvas)
     .task(id: revision) { await loadTree() }
+    .onChange(of: model.knowledgeChanges.total) { revision += 1 }
     .task { await openRoute() }
     .onChange(of: KnowledgeRoute.shared.pageID) { Task { await openRoute() } }
     .task(id: SearchKey(query: query, tags: filterTags)) { await search() }
@@ -492,7 +493,7 @@ private struct KnowledgeOverviewView: View {
   let openTrash: () -> Void
 
   var body: some View {
-    Loaded(id: revision) {
+    Loaded(id: 0, refresh: revision) {
       try await model.api.call("knowledge/overview")
     } content: { value, reload in
       if let data = try? value.decoded(KnowledgeOverview.self) {

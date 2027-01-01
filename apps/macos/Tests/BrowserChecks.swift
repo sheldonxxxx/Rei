@@ -4,7 +4,7 @@ import Foundation
   @MainActor static func main() async throws {
     let api = try API("http://127.0.0.1:18766", token: "fixture-only")
     let session = BrowserSession(api: api, id: "test")
-    let socket = Task { await session.connect() }
+    let socket = Task { await session.run() }
     defer { socket.cancel() }
     try await wait { session.control }
     precondition(session.viewport.width == 1024)

@@ -299,7 +299,7 @@ struct Sidebar: View {
 
   @ViewBuilder private var pinnedSpacesSection: some View {
     let spaces = model.pinnedSpaces.filter {
-      ($0["status"] == .null || $0["status"] == "active") && SidebarRules.pinActive($0["pinScheduleJson"].text)
+      ($0["status"] == .null || $0["status"] == "active") && PinSchedule.isActive($0["pinScheduleJson"].text)
     }
     if !spaces.isEmpty {
       Section {

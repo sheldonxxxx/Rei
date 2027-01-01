@@ -10,7 +10,7 @@ This page starts with the link protocol for client authors, then documents how t
 
 - Send the device credential as `Authorization: Bearer <token>`. Only devices of a native kind (`macos`, `ios`, `android`, `windows`, `linux`, `cli`) can link. Cookies are not accepted, and a handshake that carries an `Origin` header is denied, so a web page cannot link.
 - A rejected credential completes the handshake and closes with `4401`, so a client can tell "denied" from a network error.
-- The server pings every 25 seconds and closes a link that has not answered for 60 seconds.
+- The server pings every 25 seconds and closes a link that has not answered for 60 seconds. That close cannot reach a device whose connection died silently, so a client should ping too and reconnect when no pong comes. Rei Link for Mac pings every 25 seconds, after the Mac wakes and when its network changes.
 - One link per device: a new link closes the older one with `4409` once its `hello` arrives.
 - Revoking the device, or signing it out, closes its link with `4410`. Stop reconnecting after `4401` or `4410` and ask the owner to sign in again.
 - Each of these closes carries a fixed reason word: `denied` (4401), `replaced` (4409), `revoked` (4410). Some WebSocket clients do not report codes they do not know (Apple's `URLSessionWebSocketTask` among them), so read the reason when the code is missing.
@@ -172,7 +172,7 @@ Rei's agents can work directly inside folders on your Mac: reading, writing and 
 ### Add a folder
 
 1. In Rei, open **Settings → This Mac**, turn on **Lend from this Mac**, then open the **Folders** tab and turn on **Lend folders**.
-2. Choose **Add Folder…** and pick one or more folders. Each added folder starts read and write; turn on **Read only** for reference folders an agent should read without changing.
+2. Choose **Add Folder…** and pick one or more folders. Each added folder starts read and write; turn on **Read only** for reference folders an agent should read without changing. A folder that later points to a different location is left out until you remove it and add it again; the others stay available.
 3. In any chat's composer, click the folder chip (**Sandbox** by default) and choose an added folder. Only you can choose or change where a chat works; an agent cannot move itself onto your Mac.
 
 If a folder lives in a protected location (Desktop, Documents, Downloads, iCloud Drive, or a removable volume), macOS asks once to allow **Rei Link** to access that location. If access is denied, the pane shows **Rei Link can't read this folder** with an **Open System Settings** button.

@@ -1,6 +1,6 @@
 import Foundation
 
-// Rules the sidebar shares with Rei web (state/global.ts, lib/time.ts, lib/policy.ts, lib/family.ts, pin-schedule.ts).
+// Rules the sidebar shares with Rei web (state/global.ts, lib/time.ts, lib/policy.ts, lib/family.ts).
 
 /// Where a sidebar row leads. Agents' Home chats and chats are `.chat`; waiting rows open their chat.
 enum SidebarDestination: Hashable {
@@ -82,41 +82,6 @@ enum SidebarRules {
       }
     }
     return out
-  }
-
-  /// Whether a pinned Space shows now: no schedule, or inside its schedule's window.
-  static func pinActive(_ json: String?, now: Date = .now) -> Bool {
-    guard let json, !json.trimmingCharacters(in: .whitespaces).isEmpty else { return true }
-    guard let data = json.data(using: .utf8), let schedule = try? JSONDecoder().decode(Value.self, from: data),
-      case .object = schedule
-    else { return false }
-    var calendar = Calendar(identifier: .gregorian)
-    let zone = schedule["timeZone"].text
-    if !zone.isEmpty {
-      guard let tz = TimeZone(identifier: zone) else { return false }
-      calendar.timeZone = tz
-    }
-    let parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .weekday], from: now)
-    let ymd = String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
-    let minute = (parts.hour ?? 0) * 60 + (parts.minute ?? 0)
-    let weekday = (parts.weekday ?? 1) - 1
-    let start = schedule["startDate"].text, end = schedule["endDate"].text
-    if !start.isEmpty && ymd < start { return false }
-    if !end.isEmpty && ymd > end { return false }
-    let days = schedule["days"].list.map { Int($0.numeric) }
-    if !days.isEmpty && !days.contains(weekday) { return false }
-    func minutes(_ key: String) -> Int? {
-      let pieces = schedule[key].text.split(separator: ":").compactMap { Int($0) }
-      return pieces.count == 2 ? pieces[0] * 60 + pieces[1] : nil
-    }
-    switch (minutes("startTime"), minutes("endTime")) {
-    case let (from?, until?):
-      if from <= until { return minute >= from && minute < until }
-      return minute >= from || minute < until
-    case let (from?, nil): return minute >= from
-    case let (nil, until?): return minute < until
-    default: return true
-    }
   }
 }
 

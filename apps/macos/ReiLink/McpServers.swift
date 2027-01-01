@@ -258,26 +258,64 @@ struct McpLaunch: Sendable {
     return McpLaunch(executable: executable, arguments: server.arguments, environment: environment, directory: directory)
   }
 
-  /// The owner's login-shell `PATH` (where Homebrew, nvm and friends add theirs), read once at start.
-  nonisolated static func loginPath() -> String {
-    let shell = getpwuid(getuid()).map { String(cString: $0.pointee.pw_shell) } ?? "/bin/zsh"
+  /// The owner's login-shell `PATH` (where Homebrew, nvm and friends add theirs), read once at start. Reading stops at
+  /// the end mark or after `limit` seconds, whatever the shell's start-up files left running.
+  nonisolated static func loginPath(shell named: String? = nil, limit: TimeInterval = 5) -> String {
+    let shell = named ?? getpwuid(getuid()).map { String(cString: $0.pointee.pw_shell) } ?? "/bin/zsh"
     let process = Process()
     process.executableURL = URL(fileURLWithPath: shell)
-    let marker = "__REI_LINK_PATH__"
-    process.arguments = ["-l", "-i", "-c", "printf '\\n\(marker)%s' \"$PATH\""]
+    process.arguments = ["-l", "-i", "-c", "printf '\\n\(LoginPath.start)%s\(LoginPath.end)' \"$PATH\""]
     process.environment = ["HOME": NSHomeDirectory(), "USER": NSUserName(), "SHELL": shell, "TERM": "dumb"]
     let out = Pipe()
     process.standardOutput = out
     process.standardError = FileHandle.nullDevice
     process.standardInput = FileHandle.nullDevice
-    guard (try? process.run()) != nil else { return fallbackPath }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 5) { if process.isRunning { process.terminate() } }
-    let data = out.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
+    let answer = LoginPath()
+    let done = DispatchSemaphore(value: 0)
+    out.fileHandleForReading.readabilityHandler = { handle in
+      let data = handle.availableData
+      // A program started in the background keeps the pipe open, so the end of the file may never come.
+      guard data.isEmpty || answer.add(data) else { return }
+      handle.readabilityHandler = nil
+      done.signal()
+    }
+    guard (try? process.run()) != nil else {
+      out.fileHandleForReading.readabilityHandler = nil
+      return fallbackPath
+    }
+    let pid = process.processIdentifier
+    _ = done.wait(timeout: .now() + limit)
+    out.fileHandleForReading.readabilityHandler = nil
+    // It has a moment to finish by itself. An interactive shell ignores SIGTERM.
+    DispatchQueue.global().asyncAfter(deadline: .now() + 1) { if process.isRunning { kill(pid, SIGKILL) } }
+    return answer.path ?? fallbackPath
+  }
+}
+
+/// What the login shell has printed so far, and the `PATH` between its two marks.
+private final class LoginPath: @unchecked Sendable {
+  static let start = "__REI_LINK_PATH__"
+  static let end = "__REI_LINK_PATH_END__"
+  private let lock = NSLock()
+  private var data = Data()
+
+  /// Adds output; true once the whole `PATH` is there.
+  func add(_ more: Data) -> Bool {
+    lock.lock()
+    data.append(more)
+    lock.unlock()
+    return path != nil
+  }
+
+  var path: String? {
+    lock.lock()
+    defer { lock.unlock() }
     let text = String(decoding: data, as: UTF8.self)
-    guard let range = text.range(of: marker, options: .backwards) else { return fallbackPath }
-    let path = text[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
-    return path.isEmpty ? fallbackPath : path
+    guard let end = text.range(of: Self.end, options: .backwards),
+      let start = text.range(of: Self.start, options: .backwards, range: text.startIndex..<end.lowerBound)
+    else { return nil }
+    let path = text[start.upperBound..<end.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+    return path.isEmpty ? nil : path
   }
 }
 
@@ -291,6 +329,14 @@ final class McpProcess: @unchecked Sendable {
   private var pipes: [FileHandle] = []
   private let lock = NSLock()
   private var ended = false
+  /// What its stdin had no room for yet, in order, and how much of the first piece is written. Like the three below it,
+  /// used only on `queue`.
+  private var waiting: [Data] = []
+  private var written = 0
+  private var inputOpen = true
+  /// Says when its stdin has room again; runs only while something waits.
+  private var room: DispatchSourceWrite?
+  private var watchingRoom = false
 
   private init(pid: pid_t, input: Int32) {
     self.pid = pid
@@ -311,6 +357,8 @@ final class McpProcess: @unchecked Sendable {
     for fd in [stdin[1], stdout[0], stderr[0]] { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
     // Writing to a program that has exited must not kill Rei Link.
     _ = fcntl(stdin[1], F_SETNOSIGPIPE, 1)
+    // A program that stops reading must not hold up anything else, stopping it least of all.
+    _ = fcntl(stdin[1], F_SETFL, O_NONBLOCK)
 
     var actions: posix_spawn_file_actions_t?
     posix_spawn_file_actions_init(&actions)
@@ -382,17 +430,37 @@ final class McpProcess: @unchecked Sendable {
     return process
   }
 
-  /// Collects the exit status once; nil while it runs or after it was collected.
+  /// Collects the exit status once; nil while it runs or after it was collected. Runs on `queue`. The programs it
+  /// started (a wrapper such as npx leaves its server behind) end with it.
   private func reap() -> Int32? {
+    guard let status = collect() else { return nil }
+    source?.cancel()
+    closeInput()
+    kill(-pid, SIGTERM)
+    endGroup()
+    return status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
+  }
+
+  private func collect() -> Int32? {
     lock.lock()
     defer { lock.unlock() }
     guard !ended else { return nil }
     var status: Int32 = 0
     guard waitpid(pid, &status, WNOHANG) == pid else { return nil }
     ended = true
-    source?.cancel()
-    let exitCode = status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
-    return exitCode
+    return status
+  }
+
+  /// SIGKILL for what is left of its process group two seconds after the program itself ended. The group is looked at
+  /// every tenth of a second: while it has a member its number is not given to another, and once it is empty it is
+  /// left alone.
+  private func endGroup(_ tries: Int = 20) {
+    guard kill(-pid, 0) == 0 else { return }
+    if tries == 0 {
+      kill(-pid, SIGKILL)
+      return
+    }
+    queue.asyncAfter(deadline: .now() + 0.1) { [self] in endGroup(tries - 1) }
   }
 
   private var running: Bool {
@@ -402,17 +470,74 @@ final class McpProcess: @unchecked Sendable {
   }
 
   func write(_ data: Data) {
-    let fd = input
-    queue.async {
-      data.withUnsafeBytes { raw in
-        var offset = 0
-        while offset < raw.count {
-          let sent = Darwin.write(fd, raw.baseAddress! + offset, raw.count - offset)
-          if sent <= 0 { return }
-          offset += sent
+    guard !data.isEmpty else { return }
+    queue.async { [self] in
+      guard inputOpen else { return }
+      waiting.append(data)
+      if !watchingRoom { flush() }
+    }
+  }
+
+  /// Writes what waits for as long as its stdin has room, and goes on when it has room again.
+  private func flush() {
+    while inputOpen, let first = waiting.first {
+      let sent = first.withUnsafeBytes { raw in
+        Darwin.write(input, raw.baseAddress! + written, raw.count - written)
+      }
+      if sent > 0 {
+        written += sent
+        if written == first.count {
+          waiting.removeFirst()
+          written = 0
         }
+      } else if sent < 0, errno == EINTR {
+        continue
+      } else if sent < 0, errno == EAGAIN {
+        watchRoom()
+        return
+      } else {
+        // It closed its stdin.
+        closeInput()
+        return
       }
     }
+    if watchingRoom {
+      watchingRoom = false
+      room?.suspend()
+    }
+  }
+
+  private func watchRoom() {
+    guard !watchingRoom else { return }
+    watchingRoom = true
+    if let room {
+      room.resume()
+      return
+    }
+    let fd = input
+    let source = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: queue)
+    source.setEventHandler { [weak self] in self?.flush() }
+    // The descriptor may only close once the source has let go of it.
+    source.setCancelHandler { close(fd) }
+    room = source
+    source.resume()
+  }
+
+  /// Closes its stdin, once, and drops what still waited.
+  private func closeInput() {
+    guard inputOpen else { return }
+    inputOpen = false
+    waiting = []
+    written = 0
+    guard let room else {
+      close(input)
+      return
+    }
+    room.cancel()
+    // The cancel handler runs only on a source that is not suspended.
+    if !watchingRoom { room.resume() }
+    watchingRoom = false
+    self.room = nil
   }
 
   /// SIGTERM to its process group at once, for a quitting Rei Link.
@@ -422,9 +547,8 @@ final class McpProcess: @unchecked Sendable {
 
   /// Closes its stdin and stops its process group: SIGTERM, then SIGKILL after two seconds.
   func stop() {
-    let pid = pid
     queue.async { [self] in
-      close(input)
+      closeInput()
       guard running else { return }
       kill(-pid, SIGTERM)
       queue.asyncAfter(deadline: .now() + 2) { [self] in

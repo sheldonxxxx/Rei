@@ -77,7 +77,7 @@ struct ReadingNotes {
 
   init(blocks: [MarkdownBlock]) {
     guard let foot = blocks.last(where: { $0.kind == "footnotes" }) else { return }
-    let parts = foot.text.matches(of: #/(?m)^〔(\d+)〕 /#)
+    let parts = foot.text.matches(of: #/(?m)^\u{E000}(\d+)\u{E001} /#)
     for (i, part) in parts.enumerated() {
       guard let n = Int(part.1) else { continue }
       let end = i + 1 < parts.count ? parts[i + 1].range.lowerBound : foot.text.endIndex
@@ -85,7 +85,7 @@ struct ReadingNotes {
       notes[n] = Note(number: n, text: body, label: Self.label(body))
     }
     for block in blocks where block.kind != "footnotes" && block.kind != "code" {
-      for match in block.text.matches(of: /〔(\d+)〕/) { if let n = Int(match.1) { used.insert(n) } }
+      for match in block.text.matches(of: /\u{E000}(\d+)\u{E001}/) { if let n = Int(match.1) { used.insert(n) } }
     }
   }
 
@@ -624,8 +624,8 @@ struct MessageText: View, Equatable {
         result[run.range].swiftUI.backgroundColor = Ink.primary.opacity(0.07)
       }
     }
-    while let range = result.range(of: "〔", options: []),
-      let close = result[range.upperBound...].range(of: "〕")
+    while let range = result.range(of: String(MarkdownBlock.noteOpen), options: []),
+      let close = result[range.upperBound...].range(of: String(MarkdownBlock.noteClose))
     {
       let number = String(result[range.upperBound..<close.lowerBound].characters)
       var chip = AttributedString("\u{2009}" + (notes[Int(number) ?? -1] ?? number) + "\u{2009}")
