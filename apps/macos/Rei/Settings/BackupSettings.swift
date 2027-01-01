@@ -141,14 +141,14 @@ struct BackupSettings: View {
             ? "Next backup \(Format.dateTime(settings["nextRunAt"].numeric)) (\(settings["timeZone"].text))."
             : "Off. Rei backs up only when you press Run Now.")
       }.disabled(busy)
-      DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute)
+      DatePicker("Time", selection: $time, displayedComponents: .hourAndMinute).disabled(phase == .saving)
       LabeledContent("Keep") {
         HStack(spacing: 6) {
           retention("Daily", $daily)
           retention("Weekly", $weekly)
           retention("Monthly", $monthly)
         }
-      }
+      }.disabled(phase == .saving)
       HStack {
         SaveStatus(phase: phase)
         Spacer()
@@ -272,8 +272,11 @@ struct BackupSettings: View {
       || weekly != settings["retention"]["weekly"].text || monthly != settings["retention"]["monthly"].text
   }
 
-  private func accept(_ next: Value) {
+  /// Takes the server's answer. A time or number that is not saved yet stays, unless this answers its save.
+  private func accept(_ next: Value, saved: Bool = false) {
+    let unsaved = !saved && settings.map(dirty) == true
     settings = next
+    guard !unsaved else { return }
     time = Self.clock.date(from: next["time"].text) ?? Date()
     daily = next["retention"]["daily"].text
     weekly = next["retention"]["weekly"].text
@@ -287,17 +290,18 @@ struct BackupSettings: View {
     } catch { if !Task.isCancelled { loadError = error.localizedDescription } }
   }
 
-  private func act(_ work: () async throws -> Value) async {
+  private func act(saved: Bool = false, _ work: () async throws -> Value) async {
     guard !busy else { return }
     busy = true
     error = nil
     defer { busy = false }
-    do { accept(try await work()) } catch { self.error = error.localizedDescription }
+    do { accept(try await work(), saved: saved) } catch { self.error = error.localizedDescription }
   }
 
   private func save() async {
+    guard !busy else { return }
     phase = .saving
-    await act {
+    await act(saved: true) {
       try await model.api.call(
         "settings/backups", method: "PUT",
         body: [

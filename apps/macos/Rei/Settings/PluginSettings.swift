@@ -55,59 +55,6 @@ struct PluginConnectionState: Decodable, Hashable {
   var tone: Tone { status == "ready" ? .success : status == "error" ? .error : .attention }
 }
 
-/// A plugin package as the editor holds it. Other files of each skill are kept as they are.
-struct PluginPackageDraft: Equatable {
-  struct Skill: Identifiable, Equatable {
-    let id = UUID()
-    var name: String
-    var skillMd: String
-    var files: [Value]
-  }
-  struct Connection: Identifiable, Equatable {
-    let id = UUID()
-    var name: String
-    var url: String
-    var auth: String
-    var skills: [String]
-  }
-  var name = ""
-  var description = ""
-  var skills: [Skill] = []
-  var mcp: [Connection] = []
-
-  init() {}
-  init(_ value: Value) {
-    name = value["name"].text
-    description = value["description"].text
-    skills = value["skills"].list.map { skill in
-      let files = skill["files"].list
-      return Skill(name: skill["name"].text,
-                   skillMd: files.first { $0["path"].text == "SKILL.md" }?["content"].text ?? "", files: files)
-    }
-    mcp = value["mcp"].list.map {
-      Connection(name: $0["name"].text, url: $0["url"].text, auth: $0["auth"].text.isEmpty ? "none" : $0["auth"].text,
-                 skills: $0["skills"].list.map(\.text))
-    }
-  }
-
-  var value: Value {
-    [
-      "formatVersion": .number(1),
-      "name": .string(name.trimmingCharacters(in: .whitespaces)),
-      "description": .string(description.trimmingCharacters(in: .whitespacesAndNewlines)),
-      "skills": .array(skills.map { skill in
-        var files = skill.files.filter { $0["path"].text != "SKILL.md" }
-        files.insert(["path": "SKILL.md", "encoding": "text", "content": .string(skill.skillMd)], at: 0)
-        return ["name": .string(skill.name), "files": .array(files)]
-      }),
-      "mcp": .array(mcp.map {
-        ["name": .string($0.name), "url": .string($0.url.trimmingCharacters(in: .whitespaces)),
-         "auth": .string($0.auth), "skills": .array($0.skills.map(Value.string))]
-      }),
-    ]
-  }
-}
-
 enum PluginAuth {
   static func label(_ auth: String) -> String {
     switch auth {
@@ -502,20 +449,18 @@ private struct PluginDetail: View {
     let revisions = plugin.items("revisions", as: PluginRevisionItem.self)
     if !revisions.isEmpty {
       Section("Revision history") {
-        Picker("Revision", selection: Binding(get: { historyRevision }, set: { value in
-          historyRevision = value
-          Task { await showRevision(value) }
-        })) {
+        Picker("Revision", selection: $historyRevision) {
           Text("Choose a revision").tag(0)
           ForEach(revisions, id: \.revision) { r in
             Text("Revision \(r.revision) · \(r.author == "agent" ? "by an assistant" : "by you") · \(Format.dateTime(r.createdAt))")
               .tag(r.revision)
           }
         }
+        .task(id: historyRevision) { await showRevision(historyRevision) }
         if let revision = revisions.first(where: { $0.revision == historyRevision }), let session = revision.sessionId {
           Button("Open the Chat That Saved It") { openChat(session) }.buttonStyle(.link)
         }
-        if let history, historyRevision != 0 {
+        if let history, Int(history["selectedRevision"].numeric) == historyRevision {
           let pkg = history["package"]
           LabeledContent("Description", value: pkg["description"].text)
           LabeledContent("Skills", value: pkg["skills"].list.map { $0["name"].text }.joined(separator: ", ").ifEmpty("None"))
@@ -569,10 +514,13 @@ private struct PluginDetail: View {
   }
 
   private func showRevision(_ revision: Int) async {
-    guard revision != 0 else { history = nil; return }
+    // Never offer one revision's package under another's name.
+    history = nil
+    guard revision != 0 else { return }
     do {
-      history = try await model.api.call("plugins/\(id.segment)", query: ["revision": String(revision)])["plugin"]
-    } catch { actionError = error.localizedDescription }
+      let next = try await model.api.call("plugins/\(id.segment)", query: ["revision": String(revision)])["plugin"]
+      if !Task.isCancelled { history = next }
+    } catch { if !Task.isCancelled { actionError = error.localizedDescription } }
   }
 
   private func export(_ item: PluginItem) async {
@@ -684,9 +632,9 @@ struct PluginEditor: View {
             .scrollContentBackground(.hidden).padding(6).background(Ink.inset, in: RoundedRectangle(cornerRadius: 8))
         }
         Button("Remove Skill", role: .destructive) {
-          let name = skill.name
-          draft.skills.removeAll { $0.id == skill.id }
-          for i in draft.mcp.indices { draft.mcp[i].skills.removeAll { $0 == name } }
+          let id = skill.id
+          draft.skills.removeAll { $0.id == id }
+          for i in draft.mcp.indices { draft.mcp[i].skills.removeAll { $0 == id } }
         }
       }
     }
@@ -715,9 +663,9 @@ struct PluginEditor: View {
           VStack(alignment: .leading, spacing: 4) {
             Text("Skills to read first")
             ForEach(draft.skills) { skill in
-              Toggle(skill.name, isOn: Binding(get: { connection.skills.contains(skill.name) }, set: { on in
-                connection.skills.removeAll { $0 == skill.name }
-                if on { connection.skills.append(skill.name) }
+              Toggle(skill.name, isOn: Binding(get: { connection.skills.contains(skill.id) }, set: { on in
+                connection.skills.removeAll { $0 == skill.id }
+                if on { connection.skills.append(skill.id) }
               }))
             }
           }

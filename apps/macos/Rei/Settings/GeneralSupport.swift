@@ -47,11 +47,31 @@ extension View {
 
   /// Opens the tab that `AppModel.settingsItem` names, then clears it.
   func generalOpensItem<Tab: Hashable>(_ selection: Binding<Tab>, match: @escaping (String) -> Tab?) -> some View {
-    onAppear {
-      guard let item = AppModel.shared.settingsItem, let tab = match(item) else { return }
-      selection.wrappedValue = tab
-      AppModel.shared.settingsItem = nil
+    modifier(OpensSettingsItem(selection: selection, match: match))
+  }
+}
+
+private struct OpensSettingsItem<Tab: Hashable>: ViewModifier {
+  @Binding var selection: Tab
+  let match: (String) -> Tab?
+  @State private var section: SettingsSection?
+
+  func body(content: Content) -> some View {
+    content
+      .onAppear {
+        section = AppModel.shared.settings
+        open(AppModel.shared.settings)
+      }
+      // Asked for while this section already shows.
+      .onChange(of: AppModel.shared.settingsItem) { open(section) }
+  }
+
+  private func open(_ section: SettingsSection?) {
+    guard section == AppModel.shared.settings, let item = AppModel.shared.settingsItem, let tab = match(item) else {
+      return
     }
+    selection = tab
+    AppModel.shared.settingsItem = nil
   }
 }
 

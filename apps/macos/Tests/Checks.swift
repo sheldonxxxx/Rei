@@ -83,6 +83,8 @@ struct Checks {
     surfaceInputChecks()
     try workspaceAgentOrderChecks()
     try buddyChecks()
+    try buddyRuleChecks()
+    try settingsChecks()
     let catalog = try JSONDecoder().decode(
       [Operation].self, from: Data(contentsOf: URL(fileURLWithPath: "Rei/Operations.json")))
     precondition(catalog.count > 220 && Set(catalog.map(\.id)).count == catalog.count)

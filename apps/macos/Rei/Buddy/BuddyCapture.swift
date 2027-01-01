@@ -171,19 +171,29 @@ enum BuddyCapture {
     return try writePNG(image, prefix: "rei-region")
   }
 
-  /// Writes raw image data (e.g., from clipboard paste) to a temporary file for upload.
-  nonisolated static func writeTempImageData(_ data: Data, fileExtension: String = "png", prefix: String = "rei-paste") throws
-    -> URL
-  {
-    let name = "\(prefix)-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(6)).\(fileExtension)"
-    let url = FileManager.default.temporaryDirectory.appending(path: name)
-    try data.write(to: url, options: .atomic)
+  /// The best picture format a drop or paste offers, or nil when it is no picture.
+  nonisolated static func pictureType(of provider: NSItemProvider) -> String? {
+    let types = provider.registeredTypeIdentifiers.filter { UTType($0)?.conforms(to: .image) == true }
+    return [UTType.png.identifier, UTType.jpeg.identifier].first { types.contains($0) } ?? types.first
+  }
+
+  /// Writes a dropped or pasted picture to a temporary file for upload, as PNG unless it is one or a JPEG already.
+  nonisolated static func writePicture(_ data: Data, type: String, prefix: String) throws -> URL {
+    let isJPEG = type == UTType.jpeg.identifier
+    var output = data
+    if !isJPEG && type != UTType.png.identifier {
+      guard let tiff = NSImage(data: data)?.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
+        let png = bitmap.representation(using: .png, properties: [:])
+      else { throw BuddyCaptureError.encodeFailed }
+      output = png
+    }
+    let url = try BuddyFiles.url(prefix: prefix, fileExtension: isJPEG ? "jpg" : "png")
+    try output.write(to: url, options: .atomic)
     return url
   }
 
   private static func writePNG(_ image: CGImage, prefix: String) throws -> URL {
-    let name = "\(prefix)-\(Int(Date().timeIntervalSince1970))-\(UUID().uuidString.prefix(6)).png"
-    let url = FileManager.default.temporaryDirectory.appending(path: name)
+    let url = try BuddyFiles.url(prefix: prefix)
     guard let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
       throw BuddyCaptureError.encodeFailed
     }
@@ -216,8 +226,8 @@ enum BuddyCapture {
         continuation.resume(returning: rect)
       }
       activeRegionPanel = panel
+      // The panel takes the mouse and Esc without making Rei the active app, which would bring its window forward.
       panel.makeKeyAndOrderFront(nil)
-      NSApp.activate(ignoringOtherApps: true)
     }
   }
 }

@@ -237,6 +237,7 @@ private struct TriggerDetail: View {
   @State private var editing = false
   @State private var deleting = false
   @State private var withChats = false
+  @Environment(\.openWindow) private var openWindow
 
   var body: some View {
     Group {
@@ -293,7 +294,7 @@ private struct TriggerDetail: View {
         ToolbarItem(placement: .automatic) {
           Menu {
             if let ongoing = t.ongoingSessionId, !ongoing.isEmpty {
-              Button("Open Ongoing Chat") { model.openChat(ongoing) }
+              Button("Open Ongoing Chat") { openChat(ongoing) }
             }
             Button("Delete…", role: .destructive) { deleting = true }
           } label: {
@@ -355,10 +356,10 @@ private struct TriggerDetail: View {
           text: TriggerText.runStatus[run.status] ?? run.status.displayName,
           tone: run.status == "failed" ? .error : run.status == "waiting" ? .attention : .neutral)
         if run.manual { Text("Started by you").font(.caption).foregroundStyle(Ink.support) }
-        if run.attempt > 1 { Text("Attempt \(run.attempt)").font(.caption).foregroundStyle(Ink.support) }
+        if run.attempt > 0 { Text("Attempt \(run.attempt + 1)").font(.caption).foregroundStyle(Ink.support) }
         Spacer()
         if let session = run.sessionId, !session.isEmpty {
-          Button("Open Chat") { model.openChat(session) }.buttonStyle(.link)
+          Button("Open Chat") { openChat(session) }.buttonStyle(.link)
         }
       }
       if let reason = run.reason, !reason.isEmpty { Text(reason).font(.caption).foregroundStyle(Ink.support) }
@@ -377,14 +378,28 @@ private struct TriggerDetail: View {
     .overlay(alignment: .bottom) { Divider() }
   }
 
+  private func openChat(_ id: String) {
+    model.openChat(id)
+    openWindow(id: "main")
+  }
+
   private func load(before: String? = nil) async {
     do {
       let result = try await model.api.call("triggers/\(id.segment)", query: before.map { ["before": $0] } ?? [:])
       let loaded = try result["trigger"].decoded(APIModels.Trigger.self)
       let page = try result["runs"].decoded([APIModels.TriggerRunSummary].self)
       trigger = loaded
-      runs = before == nil ? page : runs + page
-      next = result["next"] == .null ? nil : result["next"].text
+      let older = result["next"] == .null ? nil : result["next"].text
+      if before != nil {
+        runs = PagedRows.appended(page, to: runs) { $0.id }
+        next = older
+      } else if older != nil, let all = PagedRows.refreshed(runs, with: page, id: { $0.id }) {
+        // Older runs are loaded too, and they stay.
+        runs = all
+      } else {
+        runs = page
+        next = older
+      }
       loadError = nil
     } catch {
       if !Task.isCancelled && trigger == nil { loadError = error.localizedDescription }
@@ -683,6 +698,7 @@ private struct ScheduleError: Error {
 
 struct ScheduleDraft {
   var kind = "daily"
+  /// The moment this Mac's clock shows the chosen time. The run is at that time in `timeZone`.
   var at = Date().addingTimeInterval(3600)
   var times: [String] = ["09:00"]
   var days: Set<String> = []
@@ -700,11 +716,7 @@ struct ScheduleDraft {
     kind = s["kind"].text
     timeZone = s["timeZone"].text
     if kind == "once" {
-      let f = DateFormatter()
-      f.locale = Locale(identifier: "en_US_POSIX")
-      f.timeZone = TimeZone(identifier: timeZone)
-      f.dateFormat = "yyyy-MM-dd'T'HH:mm"
-      at = f.date(from: s["at"].text) ?? Date()
+      at = ClockTime.date(s["at"].text) ?? Date()
     }
     times = s["times"].list.map(\.text)
     if times.isEmpty { times = ["09:00"] }
@@ -723,11 +735,7 @@ struct ScheduleDraft {
     let dayList: Value? = ordered.isEmpty || ordered.count == 7 ? nil : .array(ordered.map { .string($0) })
     switch kind {
     case "once":
-      let f = DateFormatter()
-      f.locale = Locale(identifier: "en_US_POSIX")
-      f.timeZone = TimeZone(identifier: zone)
-      f.dateFormat = "yyyy-MM-dd'T'HH:mm"
-      return .success(["kind": "once", "at": .string(f.string(from: at)), "timeZone": .string(zone)])
+      return .success(["kind": "once", "at": .string(ClockTime.text(at)), "timeZone": .string(zone)])
     case "interval":
       guard let every = Int(everyMinutes), every >= 15, every <= 1440 else {
         return .failure(.init(text: "Repeat every 15 to 1440 minutes."))

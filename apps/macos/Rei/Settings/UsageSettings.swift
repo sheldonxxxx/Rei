@@ -4,6 +4,7 @@ import SwiftUI
 /// Settings > Usage: Rei's own model, search and image usage, and what outside callers used through the gateway.
 struct UsageSettings: View {
   let model: Workspace
+  @Environment(\.openWindow) private var openWindow
   @State private var caller = "rei"
   @State private var callers: [APIModels.UsageCallerSummary] = []
   @State private var gatewayAvailable = false
@@ -50,7 +51,10 @@ struct UsageSettings: View {
           if let error {
             FailureState(message: error) { attempt += 1 }
           } else if caller == "rei", let report {
-            UsageRei(data: report, topSessions: topSessions) { model.openChat($0) }
+            UsageRei(data: report, topSessions: topSessions) {
+              model.openChat($0)
+              openWindow(id: "main")
+            }
           } else if caller != "rei", let gateway {
             UsageGateway(data: gateway) { caller = $0 }
           } else {
@@ -70,12 +74,8 @@ struct UsageSettings: View {
     .task(id: "\(caller)|\(period)|\(day(from))|\(day(to))|\(attempt)") { await load() }
   }
 
-  private func day(_ date: Date) -> String {
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = TimeZone(identifier: "UTC")!
-    let c = calendar.dateComponents([.year, .month, .day], from: date)
-    return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-  }
+  /// The day as picked. Its hours are not the server's.
+  private func day(_ date: Date) -> String { ClockTime.day(date) }
 
   private func load() async {
     report = nil

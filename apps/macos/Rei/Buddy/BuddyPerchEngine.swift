@@ -8,6 +8,8 @@ import AppKit
 struct ScreenBox: Equatable, Sendable {
   var frame: CGRect
   var visibleFrame: CGRect
+  /// The camera strip at the top of a display with a notch. Fullscreen windows start below it.
+  var topInset: CGFloat = 0
 }
 
 /// An on-screen window candidate converted into AppKit coordinates.
@@ -21,6 +23,15 @@ struct WindowCandidate: Equatable, Sendable {
 enum PerchTarget: Equatable, Sendable {
   case point(CGPoint)
   case hiddenForFullscreen
+}
+
+/// Where Buddy's transparent panel goes, and the corner of it that holds the sprite.
+struct SpriteLayout: Equatable, Sendable {
+  var frame: CGRect
+  /// The bubble shows under the sprite.
+  var atTop: Bool
+  /// The bubble shows to the right of the sprite's left edge.
+  var atLeading: Bool
 }
 
 /// Pure positioning engine for Buddy's floating sprite and anchored quick-chat card.
@@ -64,9 +75,9 @@ enum BuddyPerchEngine {
 
       if let win = matching {
         let host = screen(containing: win.frame, in: screens) ?? screens[0]
-        let coversWidth = win.frame.width >= host.frame.width * fullscreenCoverage
-        let coversHeight = win.frame.height >= host.frame.height * fullscreenCoverage
-        if coversWidth && coversHeight {
+        let covered = fullscreenScreens(
+          windows: windows, frontmostPID: frontmostPID, selfPID: selfPID, screens: screens)
+        if covered.contains(host) {
           return hideInFullscreen
             ? .hiddenForFullscreen
             : .point(cornerPoint(in: host.visibleFrame, spriteSize: spriteSize))
@@ -104,6 +115,48 @@ enum BuddyPerchEngine {
     }
 
     return .point(screenEdgeFallback(screens: screens, spriteSize: spriteSize))
+  }
+
+  /// The screens the frontmost app fills with a fullscreen window.
+  static func fullscreenScreens(
+    windows: [WindowCandidate], frontmostPID: Int32?, selfPID: Int32, screens: [ScreenBox]
+  ) -> [ScreenBox] {
+    guard let pid = frontmostPID, pid != selfPID else { return [] }
+    return screens.filter { box in
+      windows.contains { $0.ownerPID == pid && $0.layer == 0 && $0.alpha > 0 && fills($0.frame, box) }
+    }
+  }
+
+  private static func fills(_ window: CGRect, _ box: ScreenBox) -> Bool {
+    let shown = window.intersection(box.frame)
+    guard !shown.isNull, shown.width >= box.frame.width * fullscreenCoverage else { return false }
+    if shown.height >= box.frame.height * fullscreenCoverage { return true }
+    // Below a notch. A window that is only as large as it can be stops lower, at the menu bar.
+    return box.topInset > 0 && shown.minY <= box.frame.minY + 2
+      && shown.maxY >= box.frame.maxY - box.topInset - 2 && shown.maxY > box.visibleFrame.maxY + 1
+  }
+
+  /// A resting spot, unless a fullscreen app fills that screen.
+  static func rest(at point: CGPoint, spriteSize: CGSize, screens: [ScreenBox], covered: [ScreenBox]) -> PerchTarget {
+    guard !covered.isEmpty, let host = screen(containing: CGRect(origin: point, size: spriteSize), in: screens),
+      covered.contains(host)
+    else { return .point(point) }
+    return .hiddenForFullscreen
+  }
+
+  /// Places the sprite's panel so the bubble above it stays on the screen: under the sprite when there is no room
+  /// over it, and towards the right when there is none on the left. The sprite itself does not move.
+  static func spriteLayout(origin: CGPoint, spriteSize: CGSize, panelSize: CGSize, screens: [ScreenBox]) -> SpriteLayout {
+    let sprite = CGRect(x: origin.x - 4, y: origin.y - 4, width: spriteSize.width, height: spriteSize.height)
+    let visible = screen(containing: sprite, in: screens)?.visibleFrame ?? .infinite
+    let (below, right) = (sprite.maxY + 4 - panelSize.height, sprite.minX - 4)
+    let atTop = sprite.minY + panelSize.height > visible.maxY && below >= visible.minY
+    let atLeading = sprite.maxX + 4 - panelSize.width < visible.minX && right + panelSize.width <= visible.maxX
+    return SpriteLayout(
+      frame: CGRect(
+        x: atLeading ? right : sprite.maxX + 4 - panelSize.width, y: atTop ? below : sprite.minY,
+        width: panelSize.width, height: panelSize.height),
+      atTop: atTop, atLeading: atLeading)
   }
 
   /// Bottom-right fallback inset from the primary visible screen edge.
@@ -220,7 +273,9 @@ enum BuddyPerchEngine {
     let nsScreens = NSScreen.screens
     let primary = nsScreens.first { $0.frame.origin == .zero } ?? nsScreens.first
     let primaryHeight = primary?.frame.height ?? 0
-    let boxes = nsScreens.map { ScreenBox(frame: $0.frame, visibleFrame: $0.visibleFrame) }
+    let boxes = nsScreens.map {
+      ScreenBox(frame: $0.frame, visibleFrame: $0.visibleFrame, topInset: $0.safeAreaInsets.top)
+    }
     return (boxes, primaryHeight)
   }
 

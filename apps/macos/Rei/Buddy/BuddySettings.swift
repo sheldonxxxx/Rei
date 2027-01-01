@@ -60,6 +60,10 @@ struct BuddyShortcut: Codable, Equatable, Hashable, Sendable {
   /// ⌥⌘B — shows or hides the floating Buddy sprite.
   static let toggleVisibility = BuddyShortcut(keyCode: 0x0B, modifiers: optionMask | commandMask)
 
+  /// No system-wide shortcut: Buddy opens with a click.
+  static let off = BuddyShortcut(keyCode: .max, modifiers: 0)
+  var isOff: Bool { self == .off }
+
   static let keyNames: [UInt32: String] = [
     0x31: "Space",
     0x0B: "B",
@@ -79,9 +83,11 @@ struct BuddyShortcut: Codable, Equatable, Hashable, Sendable {
     BuddyShortcut(keyCode: 0x0F, modifiers: optionMask | commandMask),
     BuddyShortcut(keyCode: 0x60, modifiers: 0),
     BuddyShortcut(keyCode: 0x61, modifiers: 0),
+    .off,
   ]
 
   var label: String {
+    if isOff { return "Off" }
     var parts = ""
     if modifiers & Self.controlMask != 0 { parts += "⌃" }
     if modifiers & Self.optionMask != 0 { parts += "⌥" }

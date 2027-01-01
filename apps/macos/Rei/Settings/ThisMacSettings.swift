@@ -496,7 +496,7 @@ private struct McpServerEditor: View {
     self.save = save
     _name = State(initialValue: server?.name ?? "")
     _command = State(initialValue: server?.command ?? "")
-    _arguments = State(initialValue: (server?.arguments ?? []).joined(separator: "\n"))
+    _arguments = State(initialValue: ArgumentLines.text(server?.arguments ?? []))
     _folder = State(initialValue: server?.workingDirectory ?? "")
     _rows = State(initialValue: (server?.environment ?? []).map { McpEnvRow(name: $0) })
   }
@@ -601,8 +601,7 @@ private struct McpServerEditor: View {
     let result = McpServerConfig(
       key: server?.key ?? McpServerConfig.newKey(trimmedName, taken: taken), name: trimmedName,
       command: command.trimmingCharacters(in: .whitespaces),
-      arguments: arguments.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-        .filter { !$0.isEmpty },
+      arguments: ArgumentLines.arguments(arguments, saved: server?.arguments ?? []),
       workingDirectory: cwd.isEmpty ? nil : cwd, environment: names, enabled: server?.enabled ?? true)
     var values: [String: String] = [:]
     for row in filled where !row.value.isEmpty { values[row.name.trimmingCharacters(in: .whitespaces)] = row.value }

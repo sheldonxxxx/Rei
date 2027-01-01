@@ -4,13 +4,6 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct BuddyAttachment: Identifiable, Equatable {
-  let id: String
-  let name: String
-  let fileId: Value
-  let versionId: Value
-}
-
 /// Non-activating transparent floating panel hosting the cut-paper Buddy sprite and peek bubble.
 @MainActor
 final class BuddySpritePanel: NSPanel {
@@ -77,19 +70,39 @@ final class BuddyController {
   var isDraggingOver = false
   var stagedDraft = ""
   var stagedAttachments: [BuddyAttachment] = []
-  private(set) var uploadingAttachments = false
+  /// Messages from the card that did not get through.
+  var outbox = BuddyOutbox()
+  /// Files being read or uploaded. The message waits for all of them.
+  private var uploads = 0
+  var uploadingAttachments: Bool { uploads > 0 }
   var uploadError: String?
   private(set) var activeAppSnapshot: ActiveAppSnapshot?
-  private(set) var peekText: String?
+  private var peekNotice: String?
+  private var peekReplyID: String?
+  /// What the bubble says: a notice, or the first line of a reply as it is now.
+  var peekText: String? {
+    if let peekNotice { return peekNotice }
+    guard let peekReplyID, let reply = feed.messages.last(where: { $0.id == peekReplyID }) else { return nil }
+    return FloatingChat.firstLine(reply.text)
+  }
+  /// Where the sprite sits in its panel; the bubble takes the rest.
+  private(set) var spriteAtTop = false
+  private(set) var spriteAtLeading = false
+  /// The height of the screen the card is on, and of what the card shows.
+  private(set) var cardScreenHeight: CGFloat = 800
+  private var cardContentHeight: CGFloat = 0
+  /// Shortcuts another app already holds.
+  private(set) var refusedShortcuts: [BuddyShortcut] = []
   private(set) var focusSignal = 0
   private(set) var cursorOffset: CGPoint = .zero
   private(set) var spriteOrigin: CGPoint = .zero
   private(set) var now = Date()
 
   private var lastActivityAt = Date()
-  private var lastSeenReplyID: String?
+  private var peek = BuddyPeek()
   private var lastSeenNeedsCount = 0
   private var hiddenForFullscreen = false
+  private var coveredScreens: [ScreenBox] = []
   private var previousApp: NSRunningApplication?
   private var roamPhase: CGFloat = 0.8
 
@@ -168,9 +181,11 @@ final class BuddyController {
   private init() {}
 
   func attach(workspace: Workspace) {
+    // The card talks to the server through the workspace it was made with.
+    if self.workspace !== workspace { dropCard() }
     self.workspace = workspace
     lastActivityAt = Date()
-    registerHotKeys()
+    updateHotKeys()
     installObservers()
     selectedAgentID = nil
     followedSessionID = nil
@@ -182,30 +197,35 @@ final class BuddyController {
   }
 
   func detach() {
-    closeCard(restoreFocus: false)
+    dropCard()
     spritePanel?.orderOut(nil)
-    cardPanel?.orderOut(nil)
     feedTask?.cancel()
     feedTask = nil
     tickTask?.cancel()
     tickTask = nil
-    peekTask?.cancel()
-    peekTask = nil
-    summonHotKey.unregister()
-    toggleHotKey.unregister()
+    clearPeek()
     removeObservers()
     workspace = nil
+    updateHotKeys()
     selectedAgentID = nil
     followedSessionID = nil
     feed.reset()
     stagedAttachments = []
     stagedDraft = ""
+    outbox = BuddyOutbox()
+    uploadError = nil
   }
 
   func teardown() {
     detach()
     spritePanel = nil
+  }
+
+  private func dropCard() {
+    closeCard(restoreFocus: false)
+    cardPanel?.orderOut(nil)
     cardPanel = nil
+    cardContentHeight = 0
   }
 
   func markActivity() {
@@ -213,8 +233,10 @@ final class BuddyController {
     if preferences.snoozed { preferences.snoozed = false }
   }
 
+  /// Shows or hides Buddy. Hidden, it leaves its shortcuts to other apps.
   func setEnabled(_ enabled: Bool) {
     preferences.enabled = enabled
+    updateHotKeys()
     if enabled, workspace != nil {
       showSpritePanel()
       repositionSprite(animated: false)
@@ -236,9 +258,7 @@ final class BuddyController {
 
   func updateSummonShortcut(_ shortcut: BuddyShortcut) {
     preferences.summonShortcut = shortcut
-    if workspace != nil {
-      registerHotKeys()
-    }
+    updateHotKeys()
   }
 
   func resetPosition() {
@@ -262,7 +282,8 @@ final class BuddyController {
     let target = activeSessionID
     guard followedSessionID != target else { return }
     followedSessionID = target
-    lastSeenReplyID = nil
+    peek = BuddyPeek()
+    clearPeek()
     feedTask?.cancel()
     feedTask = nil
     feed.reset()
@@ -287,10 +308,7 @@ final class BuddyController {
     if isCardOpen {
       closeCard(restoreFocus: true)
     } else {
-      if !preferences.enabled {
-        preferences.enabled = true
-        showSpritePanel()
-      }
+      if !preferences.enabled { setEnabled(true) }
       openCard()
     }
   }
@@ -298,8 +316,7 @@ final class BuddyController {
   func openCard() {
     guard workspace != nil else { return }
     markActivity()
-    peekText = nil
-    peekTask?.cancel()
+    clearPeek()
 
     syncActiveSession()
 
@@ -313,7 +330,13 @@ final class BuddyController {
     ensureCardPanel()
     isCardOpen = true
     focusSignal &+= 1
+    if !preferences.enabled && spriteOrigin == .zero {
+      let (screens, _) = BuddyPerchEngine.currentScreens()
+      spriteOrigin = BuddyPerchEngine.screenEdgeFallback(screens: screens, spriteSize: Self.spriteHitSize)
+    }
     repositionCard()
+    cardPanel?.alphaValue = 1
+    cardPanel?.ignoresMouseEvents = false
     cardPanel?.makeKeyAndOrderFront(nil)
     installOutsideClickMonitor()
   }
@@ -323,9 +346,16 @@ final class BuddyController {
     isCardOpen = false
     removeOutsideClickMonitor()
     cardPanel?.orderOut(nil)
+    if hiddenForFullscreen { spritePanel?.orderOut(nil) }
     if restoreFocus, let prev = previousApp, !prev.isTerminated {
       prev.activate()
     }
+  }
+
+  /// Opens a chat in Rei's own window, whatever that window shows or whether it is open.
+  func openInRei(_ sessionID: String) {
+    closeCard(restoreFocus: false)
+    AppModel.shared.openChatInMainWindow(sessionID)
   }
 
   func toggleExpanded() {
@@ -333,16 +363,36 @@ final class BuddyController {
     repositionCard()
   }
 
+  /// Hides the card while a picture is taken, and brings it back open.
   func setCardTemporarilyHidden(_ hidden: Bool) {
     guard let cardPanel else { return }
     if hidden {
       cardPanel.alphaValue = 0
       cardPanel.ignoresMouseEvents = true
+      pauseOutsideClicks()
     } else {
       cardPanel.alphaValue = 1
       cardPanel.ignoresMouseEvents = false
+      isCardOpen = true
+      repositionCard()
       cardPanel.makeKeyAndOrderFront(nil)
+      resumeOutsideClicks()
     }
+  }
+
+  /// Clicks in macOS's own pickers come from outside Rei; they do not close the card.
+  func pauseOutsideClicks() { removeOutsideClickMonitor() }
+
+  func resumeOutsideClicks() {
+    if isCardOpen { installOutsideClickMonitor() }
+  }
+
+  /// The card tells how tall its content is, and its panel follows.
+  func cardContentChanged(height: CGFloat) {
+    guard height > 0, abs(height - cardContentHeight) >= 1 else { return }
+    cardContentHeight = height
+    // After this layout pass: the panel's size starts another one.
+    Task { @MainActor in self.repositionCard() }
   }
 
   private func showSpritePanel() {
@@ -363,6 +413,8 @@ final class BuddyController {
     guard let workspace else { return }
     if cardPanel == nil {
       let host = NSHostingView(rootView: BuddyCardView(controller: self, model: workspace))
+      // The panel's size comes from repositionCard, which keeps it on the screen.
+      host.sizingOptions = []
       cardPanel = BuddyCardPanel(contentView: host)
     }
   }
@@ -389,11 +441,13 @@ final class BuddyController {
     let (screens, primaryHeight) = BuddyPerchEngine.currentScreens()
     guard !screens.isEmpty else { return }
 
+    let windows = BuddyPerchEngine.currentWindows(primaryHeight: primaryHeight)
+    let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    coveredScreens = coveredByFullscreen(windows: windows, screens: screens)
+
     let target: PerchTarget
     switch preferences.perchMode {
     case .activeWindow:
-      let windows = BuddyPerchEngine.currentWindows(primaryHeight: primaryHeight)
-      let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
       target = BuddyPerchEngine.activeWindowPerch(
         windows: windows,
         frontmostPID: frontPID,
@@ -410,10 +464,12 @@ final class BuddyController {
         spriteSize: Self.spriteHitSize,
         phase: roamPhase
       )
-      target = .point(pt)
+      target = BuddyPerchEngine.rest(at: pt, spriteSize: Self.spriteHitSize, screens: screens, covered: coveredScreens)
     case .pinned:
       let raw = preferences.pinnedPoint ?? BuddyPerchEngine.screenEdgeFallback(screens: screens, spriteSize: Self.spriteHitSize)
-      target = .point(BuddyPerchEngine.clamp(raw, size: Self.spriteHitSize, to: screens))
+      target = BuddyPerchEngine.rest(
+        at: BuddyPerchEngine.clamp(raw, size: Self.spriteHitSize, to: screens), spriteSize: Self.spriteHitSize,
+        screens: screens, covered: coveredScreens)
     }
 
     switch target {
@@ -436,15 +492,38 @@ final class BuddyController {
     }
   }
 
+  /// The screens a fullscreen app fills, when Buddy hides from those.
+  private func coveredByFullscreen(windows: [WindowCandidate], screens: [ScreenBox]) -> [ScreenBox] {
+    guard preferences.hideInFullscreen else { return [] }
+    return BuddyPerchEngine.fullscreenScreens(
+      windows: windows,
+      frontmostPID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+      selfPID: ProcessInfo.processInfo.processIdentifier,
+      screens: screens
+    )
+  }
+
+  /// An app can go in or out of fullscreen with no other sign than its window's size.
+  private func followFullscreen() {
+    guard preferences.enabled, preferences.hideInFullscreen else { return }
+    let (screens, primaryHeight) = BuddyPerchEngine.currentScreens()
+    let windows = BuddyPerchEngine.currentWindows(primaryHeight: primaryHeight)
+    if coveredByFullscreen(windows: windows, screens: screens) != coveredScreens { repositionSprite(animated: false) }
+  }
+
   private func setSpritePanelFrame(forSpriteOrigin origin: CGPoint, animated: Bool) {
     guard let panel = spritePanel else { return }
-    // Align the hit-test sprite in the bottom-right corner of the transparent spritePanel (room for peek bubbles).
-    let panelOrigin = CGPoint(
-      x: origin.x - (Self.spritePanelSize.width - Self.spriteHitSize.width),
-      y: origin.y - 4
-    )
-    let rect = NSRect(origin: panelOrigin, size: Self.spritePanelSize)
-    if animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+    // The sprite sits in the corner of its transparent panel that leaves the bubble on the screen.
+    let (screens, _) = BuddyPerchEngine.currentScreens()
+    let layout = BuddyPerchEngine.spriteLayout(
+      origin: origin, spriteSize: Self.spriteHitSize, panelSize: Self.spritePanelSize, screens: screens)
+    let moved = layout.atTop != spriteAtTop || layout.atLeading != spriteAtLeading
+    if moved {
+      spriteAtTop = layout.atTop
+      spriteAtLeading = layout.atLeading
+    }
+    let rect = layout.frame
+    if animated && !moved && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
       NSAnimationContext.runAnimationGroup { ctx in
         ctx.duration = 0.22
         ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -461,7 +540,10 @@ final class BuddyController {
     guard !screens.isEmpty else { return }
     let spriteRect = CGRect(origin: spriteOrigin, size: Self.spriteHitSize)
     let hostScreen = screens.first { $0.frame.intersects(spriteRect) } ?? screens[0]
-    let cardSize = CGSize(width: isCardExpanded ? 560 : 368, height: isCardExpanded ? 460 : 320)
+    if cardScreenHeight != hostScreen.visibleFrame.height { cardScreenHeight = hostScreen.visibleFrame.height }
+    let cardSize = CGSize(
+      width: BuddyCardSize.width(expanded: isCardExpanded),
+      height: cardContentHeight > 0 ? cardContentHeight : isCardExpanded ? 460 : 320)
     let targetFrame = BuddyPerchEngine.cardFrame(
       anchoredTo: spriteRect,
       cardSize: cardSize,
@@ -476,39 +558,25 @@ final class BuddyController {
   func handleDrop(providers: [NSItemProvider], openCardIfClosed: Bool = true) -> Bool {
     guard !providers.isEmpty else { return false }
     markActivity()
+    if uploads == 0 { uploadError = nil }
     var accepted = false
     for provider in providers {
       if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
         accepted = true
+        uploads += 1
         provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-          let url: URL? =
-            if let direct = item as? URL { direct }
-            else if let data = item as? Data { URL(dataRepresentation: data, relativeTo: nil) }
-            else { nil }
-          guard let url else { return }
+          let url = Self.url(from: item)
           Task { @MainActor in
-            if openCardIfClosed && !self.isCardOpen { self.openCard() }
-            await self.uploadAttachments([url])
+            await self.received(url, problem: "Couldn’t read that file.", openCard: openCardIfClosed)
           }
         }
-      } else if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+      } else if let type = BuddyCapture.pictureType(of: provider) {
         accepted = true
-        provider.loadDataRepresentation(forTypeIdentifier: UTType.png.identifier) { data, _ in
-          guard let data, let url = try? BuddyCapture.writeTempImageData(data, fileExtension: "png", prefix: "rei-drop")
-          else { return }
-          Task { @MainActor in
-            if openCardIfClosed && !self.isCardOpen { self.openCard() }
-            await self.uploadAttachments([url])
-          }
-        }
+        receivePicture(from: provider, type: type, prefix: "rei-drop", openCard: openCardIfClosed)
       } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
         accepted = true
         provider.loadItem(forTypeIdentifier: UTType.url.identifier, options: nil) { item, _ in
-          let url: URL? =
-            if let direct = item as? URL { direct }
-            else if let data = item as? Data { URL(dataRepresentation: data, relativeTo: nil) }
-            else { nil }
-          guard let url else { return }
+          guard let url = Self.url(from: item) else { return }
           Task { @MainActor in
             self.appendDraft(url.absoluteString)
             if openCardIfClosed && !self.isCardOpen { self.openCard() }
@@ -530,25 +598,37 @@ final class BuddyController {
 
   func handlePasteProviders(_ providers: [NSItemProvider]) {
     for provider in providers {
-      if provider.hasItemConformingToTypeIdentifier(UTType.png.identifier) {
-        provider.loadDataRepresentation(forTypeIdentifier: UTType.png.identifier) { data, _ in
-          guard let data, let url = try? BuddyCapture.writeTempImageData(data) else { return }
-          Task { @MainActor in await self.uploadAttachments([url]) }
-        }
-        return
+      guard let type = BuddyCapture.pictureType(of: provider) else { continue }
+      if uploads == 0 { uploadError = nil }
+      receivePicture(from: provider, type: type, prefix: "rei-paste", openCard: false)
+      return
+    }
+  }
+
+  private nonisolated static func url(from item: NSSecureCoding?) -> URL? {
+    if let direct = item as? URL { return direct }
+    return (item as? Data).flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
+  }
+
+  /// A dropped or pasted picture may come in any format, not only as PNG.
+  private func receivePicture(from provider: NSItemProvider, type: String, prefix: String, openCard: Bool) {
+    uploads += 1
+    provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in
+      let url = data.flatMap { try? BuddyCapture.writePicture($0, type: type, prefix: prefix) }
+      Task { @MainActor in
+        await self.received(url, problem: "Couldn’t read that picture.", openCard: openCard)
       }
-      if provider.hasItemConformingToTypeIdentifier(UTType.tiff.identifier) {
-        provider.loadDataRepresentation(forTypeIdentifier: UTType.tiff.identifier) { data, _ in
-          guard let data, let image = NSImage(data: data),
-            let tiff = image.tiffRepresentation,
-            let rep = NSBitmapImageRep(data: tiff),
-            let png = rep.representation(using: .png, properties: [:]),
-            let url = try? BuddyCapture.writeTempImageData(png)
-          else { return }
-          Task { @MainActor in await self.uploadAttachments([url]) }
-        }
-        return
-      }
+    }
+  }
+
+  /// Uploads what a drop or paste brought. It was counted in `uploads` when it arrived.
+  private func received(_ url: URL?, problem: String, openCard: Bool) async {
+    defer { uploads -= 1 }
+    if openCard && !isCardOpen { self.openCard() }
+    if let url {
+      await uploadAttachments([url])
+    } else {
+      uploadError = problem
     }
   }
 
@@ -564,13 +644,15 @@ final class BuddyController {
   }
 
   func uploadAttachments(_ urls: [URL]) async {
+    defer { for url in urls { BuddyFiles.discard(url) } }
     guard let workspace, let sessionID = activeSessionID else { return }
-    uploadingAttachments = true
-    uploadError = nil
-    defer { uploadingAttachments = false }
+    if uploads == 0 { uploadError = nil }
+    uploads += 1
+    defer { uploads -= 1 }
     for url in urls {
       do {
         let reply = try await workspace.api.call("sessions/\(sessionID.segment)/attachments", method: "POST", file: url)
+        guard self.workspace === workspace else { return }
         let attachment = reply["attachment"]
         let fileId = attachment["fileId"]
         let versionId = attachment["versionId"]
@@ -584,7 +666,7 @@ final class BuddyController {
           )
         )
       } catch {
-        uploadError = "Upload failed: \(error.localizedDescription)"
+        if self.workspace === workspace { uploadError = "Upload failed: \(error.localizedDescription)" }
       }
     }
   }
@@ -593,18 +675,38 @@ final class BuddyController {
     stagedAttachments.removeAll { $0.id == id }
   }
 
+  /// Puts a message that was not sent back in the message box, in front of what is there.
+  func editUnsent(_ id: String, replyTo: inout MessageReference?) {
+    var draft = stagedDraft
+    var files = stagedAttachments
+    outbox.edit(id, draft: &draft, files: &files, replyTo: &replyTo)
+    stagedDraft = draft
+    stagedAttachments = files
+    focusSignal &+= 1
+  }
+
   // MARK: Timers, Hotkeys & Observers
 
-  private func registerHotKeys() {
-    summonHotKey.register(keyCode: preferences.summonShortcut.keyCode, modifiers: preferences.summonShortcut.modifiers) {
-      BuddyController.shared.summonCard()
+  /// Takes the system-wide shortcuts while Buddy shows, and gives them back to other apps otherwise.
+  private func updateHotKeys() {
+    summonHotKey.unregister()
+    toggleHotKey.unregister()
+    var refused: [BuddyShortcut] = []
+    if workspace != nil && preferences.enabled {
+      let summon = preferences.summonShortcut
+      if !summon.isOff {
+        let taken = summonHotKey.register(keyCode: summon.keyCode, modifiers: summon.modifiers) {
+          BuddyController.shared.summonCard()
+        }
+        if !taken { refused.append(summon) }
+      }
+      let toggle = BuddyShortcut.toggleVisibility
+      let taken = toggleHotKey.register(keyCode: toggle.keyCode, modifiers: toggle.modifiers) {
+        BuddyController.shared.toggleEnabled()
+      }
+      if !taken { refused.append(toggle) }
     }
-    toggleHotKey.register(
-      keyCode: BuddyShortcut.toggleVisibility.keyCode,
-      modifiers: BuddyShortcut.toggleVisibility.modifiers
-    ) {
-      BuddyController.shared.toggleEnabled()
-    }
+    refusedShortcuts = refused
   }
 
   private func startTickLoop() {
@@ -616,6 +718,7 @@ final class BuddyController {
         self.syncActiveSession()
         self.checkPeekAndWake()
         self.updateCursorGaze()
+        if ticks % 2 == 0 { self.followFullscreen() }
 
         if self.preferences.enabled && !self.isCardOpen && self.preferences.perchMode == .screenEdge {
           self.roamPhase += 0.04
@@ -633,15 +736,12 @@ final class BuddyController {
   }
 
   private func checkPeekAndWake() {
-    if let latest = feed.messages.last(where: { $0.role == "assistant" }), latest.id != lastSeenReplyID {
-      let isFirst = lastSeenReplyID == nil
-      lastSeenReplyID = latest.id
-      if !isFirst && !isCardOpen && preferences.enabled && !latest.text.isEmpty {
-        let line = FloatingChat.firstLine(latest.text)
-        if !line.isEmpty {
-          showPeek(line)
-          markActivity()
-        }
+    if feed.conversation != nil {
+      let latest = feed.messages.last { $0.role == "assistant" }
+      let hasText = latest.map { !FloatingChat.firstLine($0.text).isEmpty } ?? false
+      if peek.shows(latest?.id, hasText: hasText, visible: isCardOpen) && preferences.enabled {
+        showPeek(reply: latest?.id)
+        markActivity()
       }
     }
 
@@ -649,19 +749,27 @@ final class BuddyController {
     if waiting > lastSeenNeedsCount {
       markActivity()
       if !isCardOpen && preferences.enabled {
-        showPeek(waiting == 1 ? "Approval waiting for you." : "\(waiting) requests waiting for you.")
+        showPeek(notice: waiting == 1 ? "Approval waiting for you." : "\(waiting) requests waiting for you.")
       }
     }
     lastSeenNeedsCount = waiting
   }
 
-  private func showPeek(_ text: String) {
-    peekText = text
+  private func showPeek(notice: String? = nil, reply: String? = nil) {
+    peekNotice = notice
+    peekReplyID = reply
     peekTask?.cancel()
     peekTask = Task { @MainActor [weak self] in
       try? await Task.sleep(for: .seconds(4))
-      if !Task.isCancelled { self?.peekText = nil }
+      if !Task.isCancelled { self?.clearPeek() }
     }
+  }
+
+  private func clearPeek() {
+    peekTask?.cancel()
+    peekTask = nil
+    peekNotice = nil
+    peekReplyID = nil
   }
 
   private func updateCursorGaze() {
@@ -687,8 +795,7 @@ final class BuddyController {
     observers.append(
       wsCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated {
-          guard let self, self.preferences.perchMode == .activeWindow else { return }
-          self.repositionSprite(animated: true)
+          self?.repositionSprite(animated: true)
         }
       }
     )
@@ -758,7 +865,12 @@ final class BuddyServicesProvider: NSObject {
     }
     Task { @MainActor in
       BuddyController.shared.appendDraft(text)
-      BuddyController.shared.openCard()
+      if BuddyController.shared.workspace == nil {
+        // Signed out: the text waits in the card until there is someone to send it to.
+        AppModel.shared.showMainWindow()
+      } else {
+        BuddyController.shared.openCard()
+      }
     }
   }
 }

@@ -12,11 +12,14 @@ final class HotKey {
   private var hotKey: EventHotKeyRef?
   private var registeredID: UInt32?
 
-  func register(_ shortcut: LinkShortcut, action: @escaping @MainActor () -> Void) {
+  @discardableResult
+  func register(_ shortcut: LinkShortcut, action: @escaping @MainActor () -> Void) -> Bool {
     register(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, action: action)
   }
 
-  func register(keyCode: UInt32, modifiers: UInt32, action: @escaping @MainActor () -> Void) {
+  /// False when the shortcut could not be taken, usually because another app holds it.
+  @discardableResult
+  func register(keyCode: UInt32, modifiers: UInt32, action: @escaping @MainActor () -> Void) -> Bool {
     unregister()
     Self.installHandlerIfNeeded()
     let id = Self.nextID
@@ -29,9 +32,10 @@ final class HotKey {
     if status == noErr, let ref {
       hotKey = ref
       registeredID = id
-    } else {
-      Self.actions.removeValue(forKey: id)
+      return true
     }
+    Self.actions.removeValue(forKey: id)
+    return false
   }
 
   func unregister() {

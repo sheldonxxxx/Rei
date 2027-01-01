@@ -24,14 +24,8 @@ struct BuddySpriteView: View {
       }
     }()
 
-    VStack(alignment: .trailing, spacing: 6) {
-      if controller.isDraggingOver {
-        dropHintPill
-          .transition(.opacity.combined(with: .move(edge: .bottom)))
-      } else if !controller.isCardOpen, let peek = controller.peekText, !peek.isEmpty {
-        peekBubble(peek)
-          .transition(.opacity.combined(with: .move(edge: .bottom)))
-      }
+    VStack(alignment: controller.spriteAtLeading ? .leading : .trailing, spacing: 6) {
+      if !controller.spriteAtTop { bubble }
 
       ZStack {
         // Ochre halo when approvals or takeovers need attention.
@@ -92,14 +86,31 @@ struct BuddySpriteView: View {
       .accessibilityLabel("\(agentName), \(state.statusLabel)")
       .accessibilityHint("Click to open quick chat")
       .accessibilityAddTraits(.isButton)
+      .accessibilityAction { controller.toggleCard() }
+
+      if controller.spriteAtTop { bubble }
     }
     .padding(.top, 4)
-    .padding(.trailing, 4)
+    .padding(controller.spriteAtLeading ? .leading : .trailing, 4)
     .foregroundStyle(Ink.primary)
     .tint(Ink.accent)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+    .frame(
+      maxWidth: .infinity, maxHeight: .infinity,
+      alignment: Alignment(
+        horizontal: controller.spriteAtLeading ? .leading : .trailing,
+        vertical: controller.spriteAtTop ? .top : .bottom)
+    )
     .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: controller.isDraggingOver)
     .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: controller.peekText)
+  }
+
+  @ViewBuilder private var bubble: some View {
+    let transition = AnyTransition.opacity.combined(with: .move(edge: controller.spriteAtTop ? .top : .bottom))
+    if controller.isDraggingOver {
+      dropHintPill.transition(transition)
+    } else if !controller.isCardOpen, let peek = controller.peekText, !peek.isEmpty {
+      peekBubble(peek).transition(transition)
+    }
   }
 
   private var dropHintPill: some View {

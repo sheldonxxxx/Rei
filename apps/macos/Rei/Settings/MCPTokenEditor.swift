@@ -13,15 +13,10 @@ struct MCPTokenEditor: View {
   @State private var write = false
   @State private var delete = false
   @State private var allowed = Set<String>()
-  @State private var pages: [MCPPage]?
+  @State private var pages: [MCPTokenPage]?
   @State private var query = ""
   @State private var error: String?
   @State private var busy = false
-
-  private struct MCPPage: Identifiable, Hashable {
-    let id, title: String
-    let depth: Int
-  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -54,7 +49,10 @@ struct MCPTokenEditor: View {
                   get: { allowed.contains(page.id) },
                   set: { if $0 { allowed.insert(page.id) } else { allowed.remove(page.id) } })
                 ) {
-                  Text(page.title).lineLimit(1)
+                  HStack(spacing: 8) {
+                    Text(page.title).lineLimit(1)
+                    if let gone = page.gone { Badge(text: gone, tone: .attention) }
+                  }
                 }
                 .padding(.leading, query.isEmpty ? CGFloat(page.depth) * 16 : 0)
               }
@@ -97,16 +95,16 @@ struct MCPTokenEditor: View {
         let parent = node["parentId"].text
         children[ids.contains(parent) ? parent : "", default: []].append(node)
       }
-      var out: [MCPPage] = []
+      var out: [MCPTokenPage] = []
       var seen = Set<String>()
       func walk(_ parent: String, _ depth: Int) {
         for node in children[parent] ?? [] where seen.insert(node["id"].text).inserted {
-          out.append(MCPPage(id: node["id"].text, title: node["title"].text, depth: depth))
+          out.append(MCPTokenPage(id: node["id"].text, title: node["title"].text, depth: depth))
           walk(node["id"].text, depth + 1)
         }
       }
       walk("", 0)
-      pages = out
+      pages = MCPTokenPage.gone(of: initial, listed: seen) + out
     } catch {
       pages = []
       self.error = model.generalMessage(error)
