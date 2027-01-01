@@ -14,6 +14,9 @@ export const NET_QUIET_EVENT = "net.quiet";
 export const DOWNLOAD_ACTION_MS = 15_000;
 export const DOWNLOAD_ARM_MS = 60_000;
 export const DEFAULT_DOWNLOAD_LIMIT = 100 * 1024 * 1024;
+/** What an address that answers with a download tells the agent. The file's name is the page's words, so it is left out. */
+export const DOWNLOAD_STARTED =
+  "That address started a download; it was saved to the Library. Use browser_wait with download=true to get it.";
 
 /** Resolves after `quietMs` without DOM mutations, or at `maxMs`; runs in the page. */
 export const DOM_QUIET = `({ quietMs, maxMs }) => new Promise((resolve) => {
@@ -82,11 +85,105 @@ export const DESCRIBE = `(el) => {
   };
   const labels = el.labels && el.labels.length ? Array.from(el.labels).map((l) => l.textContent).join(" ") : "";
   const own = buttonLike.includes(inputType) ? el.value : "";
-  const name = clip(attr("aria-label") || labelled() || labels || attr("alt") || own || attr("placeholder") || attr("title") || (tag === "input" || tag === "select" || tag === "textarea" ? "" : el.textContent) || (link ? link.textContent : ""));
+  // What was typed in a rich-text or code editor is not a name for it, nor for a box around the editor.
+  const typed = !!el.isContentEditable || !!(el.closest && el.closest('[role="textbox"], [role="code"]')) ||
+    !!(el.querySelector && el.querySelector('[contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="code"]'));
+  const text = tag === "input" || tag === "select" || tag === "textarea" || typed ? "" : el.textContent || (link ? link.textContent : "");
+  const name = clip(attr("aria-label") || labelled() || labels || attr("alt") || own || attr("placeholder") || attr("title") || text);
   const editable = tag === "textarea" || (tag === "input" && !nonText.includes(inputType)) || !!el.isContentEditable;
   const ac = attr("autocomplete");
   return { role: attr("role") || implicit(), name, type: inputType, autocomplete: ac ? ac.toLowerCase() : null, editable };
 }`;
+
+/** Text as a wait compares it: case and runs of white space do not count. */
+const waitText = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * Whether a frame shows `text`, run in the page by both drivers so that a wait answers the same in each: page text plus
+ * accessible names, button values and open shadow content, which is what a snapshot can show. Case and runs of white
+ * space do not count, and nothing in a hidden frame does.
+ */
+export function textPresentExpression(text: string): string {
+  return `(() => {
+    const __reiNeedle = ${JSON.stringify(waitText(text))};
+    const has = (value) => typeof value === "string" && value.replace(/\\s+/g, " ").toLowerCase().includes(__reiNeedle);
+    const visible = (el) => {
+      if (!el || el.nodeType !== 1) return false;
+      if (el.closest("[hidden], [aria-hidden='true']")) return false;
+      const style = el.ownerDocument.defaultView.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    /** What shows of a shadow root: innerText as the page lays it out, without styles, scripts and hidden parts. */
+    const shadowText = (root) => {
+      let out = "";
+      for (const node of root.childNodes) {
+        if (node.nodeType === 3) out += node.data;
+        if (node.nodeType !== 1 || /^(style|script|template|noscript)$/i.test(node.tagName)) continue;
+        const style = getComputedStyle(node);
+        if (style.display === "none") continue;
+        const text = typeof node.innerText === "string" ? node.innerText : node.textContent || "";
+        out += /^(inline|contents)/.test(style.display) ? text : "\\n" + text + "\\n";
+      }
+      return out;
+    };
+    const visit = (root) => {
+      const scan = root.nodeType === 9 ? root.body : root;
+      if (!scan) return false;
+      if (has(root.nodeType === 9 ? scan.innerText : shadowText(root))) return true;
+      const walker = document.createTreeWalker(scan, NodeFilter.SHOW_ELEMENT);
+      for (let el = walker.nextNode(); el; el = walker.nextNode()) {
+        if (el.shadowRoot && visible(el) && visit(el.shadowRoot)) return true;
+        const button = el.tagName === "INPUT" && /^(button|submit|reset)$/i.test(el.type);
+        const labelledBy = el.getAttribute("aria-labelledby");
+        if (
+          !button &&
+          !labelledBy &&
+          !el.hasAttribute("aria-label") &&
+          !el.hasAttribute("title") &&
+          !el.hasAttribute("alt") &&
+          !el.hasAttribute("placeholder")
+        )
+          continue;
+        if (!visible(el)) continue;
+        if (
+          (button && has(el.value)) ||
+          has(el.getAttribute("aria-label")) ||
+          has(el.getAttribute("title")) ||
+          has(el.getAttribute("alt")) ||
+          has(el.getAttribute("placeholder"))
+        )
+          return true;
+        if (labelledBy)
+          for (const id of labelledBy.split(/\\s+/)) {
+            const ref = typeof root.getElementById === "function" ? root.getElementById(id) : null;
+            if (ref && (has(ref.innerText) || has(ref.textContent))) return true;
+          }
+      }
+      return false;
+    };
+    // A frame that is not laid out shows nothing; a frame of this site can also be asked about its own iframe.
+    if (document.documentElement && document.documentElement.getClientRects().length === 0) return false;
+    let host = null;
+    try { host = window.frameElement; } catch {}
+    if (host && !visible(host)) return false;
+    return visit(document);
+  })()`;
+}
+
+/** Whether an address is the one a wait names: it contains the text, or matches it whole when it has a `*` (anything). */
+export function urlMatcher(value: string): (url: string) => boolean {
+  if (!value.includes("*")) return (url) => url.includes(value);
+  const pattern = new RegExp(
+    `^${value
+      .split(/\*+/)
+      .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+      .join(".*")}$`,
+    "s",
+  );
+  return (url) => pattern.test(url);
+}
 
 /** Captures an authenticated page resource (http/https/blob:/data:) as base64 for direct Library save. */
 export const CAPTURE_DOWNLOAD = `async (arg) => {
@@ -259,6 +356,9 @@ export function coveringElement(preview: string): string {
   const label = content.replace(/\s+/g, " ").trim().slice(0, 60);
   return `<${tag}${id ? `#${id}` : ""}${classes.map((c) => `.${c.slice(0, 48)}`).join("")}${label ? ` "${label}"` : ""}>`;
 }
+
+/** An answer that leaves the browser on the page it was on. */
+export const isNoContent = (status: number | undefined): boolean => status === 204 || status === 205;
 
 /** Whether a Fetch.requestPaused event is for the Response stage (including network errors at that stage). */
 export function isFetchResponsePause(event: {

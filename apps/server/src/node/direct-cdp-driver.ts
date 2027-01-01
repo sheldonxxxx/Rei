@@ -68,10 +68,12 @@ import {
   DOCUMENT_SETTLE_MS,
   DOM_QUIET,
   DOM_QUIET_MS,
+  DOWNLOAD_STARTED,
   fetchInterceptPatterns,
   first,
   isAgentDownload,
   isFetchResponsePause,
+  isNoContent,
   isSubframeRequest,
   NAV_MS,
   NAV_START_MS,
@@ -81,11 +83,19 @@ import {
   SET_SELECT,
   SETTLE_LOAD_MS,
   sleep,
+  textPresentExpression,
   UNOVERLAY,
+  urlMatcher,
   within,
 } from "./browser-page-scripts.ts";
 import { installSaveFilePicker } from "./browser-save-picker.ts";
 
+const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true };
+/** How long a frame of another site may take to list its frames. */
+const FRAME_TREE_MS = 5_000;
+const LINK_ADDRESS_CHARS = 2_000;
+/** How long browser_check waits for the page to show the new state. */
+const CHECK_SETTLE_MS = 1_000;
 const SCREENCAST_INITIAL_MS = 500;
 const SCREENCAST_HIDDEN_POLL_MS = 500;
 const SCREENCAST_NUDGE_MS = 100;
@@ -162,6 +172,8 @@ interface ChildSession {
   type: string;
   url?: string;
   parentFrameId?: string;
+  /** The child session this frame is nested in; undefined for a frame of the tab's own page. */
+  parentSessionId?: string;
 }
 
 interface FileChooserOpened {
@@ -199,6 +211,8 @@ interface WindowState {
   lookAgain?: boolean;
   pointer: HumanPoint;
   docGeneration: number;
+  /** Counts every change of the main frame's address the browser reported. */
+  addressSeq: number;
   docSettled: boolean;
   expectNetQuiet: boolean;
   netQuietSeen: boolean;
@@ -217,7 +231,6 @@ interface WindowState {
   downloadsFromPage: PageDownloadReceiver;
   downloadHints: DownloadHint[];
   lastInterceptedDownloadAt?: number;
-  lastInterceptedDownloadName?: string;
   screencast: ScreencastState | undefined;
   closing: boolean;
   lastAgentActionAt: number;
@@ -353,6 +366,7 @@ const TEXT_CHILD_SKIP_ROLES = new Set([
   "image",
 ]);
 const KEY_COMMANDS: Record<string, string> = { a: "selectAll", c: "copy", x: "cut", v: "paste", z: "undo", y: "redo" };
+const SHIFT_KEY_COMMANDS: Record<string, string> = { z: "redo" };
 
 const ACTION_REASONS = [
   [/^element is not visible$/i, "hidden"],
@@ -387,65 +401,20 @@ const normalizeText = (value: unknown): string =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** Page text plus accessible names and shadow content: what a snapshot can show, not only body.innerText. */
-function textPresentExpression(text: string): string {
-  return `(() => {
-    const __reiNeedle = ${JSON.stringify(text)};
-    const has = (value) => typeof value === "string" && value.includes(__reiNeedle);
-    const visible = (el) => {
-      if (!(el instanceof Element)) return false;
-      if (el.closest("[hidden], [aria-hidden='true']")) return false;
-      const style = getComputedStyle(el);
-      if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return false;
-      const rect = el.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
-    };
-    const visit = (root) => {
-      const scan = root.nodeType === 9 ? root.body : root;
-      if (!scan) return false;
-      if (has(root.nodeType === 9 ? scan.innerText : root.textContent || "")) return true;
-      const walker = document.createTreeWalker(scan, NodeFilter.SHOW_ELEMENT);
-      for (let el = walker.nextNode(); el; el = walker.nextNode()) {
-        if (el.shadowRoot && visible(el) && visit(el.shadowRoot)) return true;
-        const labelledBy = el.getAttribute("aria-labelledby");
-        if (
-          !labelledBy &&
-          !el.hasAttribute("aria-label") &&
-          !el.hasAttribute("title") &&
-          !el.hasAttribute("alt") &&
-          !el.hasAttribute("placeholder")
-        )
-          continue;
-        if (!visible(el)) continue;
-        if (
-          has(el.getAttribute("aria-label")) ||
-          has(el.getAttribute("title")) ||
-          has(el.getAttribute("alt")) ||
-          has(el.getAttribute("placeholder"))
-        )
-          return true;
-        if (labelledBy)
-          for (const id of labelledBy.split(/\\s+/)) {
-            const ref = typeof root.getElementById === "function" ? root.getElementById(id) : null;
-            if (ref && (has(ref.innerText) || has(ref.textContent))) return true;
-          }
-      }
-      return false;
-    };
-    return visit(document);
-  })()`;
-}
 const escapeName = (value: string): string => value.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
 const quote = (value: string): string => `"${escapeName(value)}"`;
-const addPoint = (a: HumanPoint, b: HumanPoint): HumanPoint => ({ x: a.x + b.x, y: a.y + b.y });
-
-function globToRegExp(pattern: string): RegExp {
-  const escaped = pattern
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, ".*")
-    .replace(/\?/g, ".");
-  return new RegExp(`^${escaped}$`);
+/**
+ * A link's address as one snapshot line: line breaks and tabs are dropped as browsers do when they read a URL, other white
+ * space and control characters are percent-encoded, and the length is capped.
+ */
+function linkAddress(href: string): string {
+  const clean = href
+    .replace(/[\t\n\r]/g, "")
+    .trim()
+    .replace(/[\s\p{Cc}]/gu, (char) => encodeURIComponent(char));
+  return clean.length > LINK_ADDRESS_CHARS ? `${clean.slice(0, LINK_ADDRESS_CHARS)}…` : clean;
 }
+const addPoint = (a: HumanPoint, b: HumanPoint): HumanPoint => ({ x: a.x + b.x, y: a.y + b.y });
 
 function decodeKeySpec(spec: string): {
   key: string;
@@ -543,7 +512,9 @@ function decodeKeySpec(spec: string): {
     if (!vk) vk = virtualKeyCode(key, code);
   }
   const command =
-    modifiers & (2 | 4) && !(modifiers & 1) && key.length === 1 ? KEY_COMMANDS[key.toLowerCase()] : undefined;
+    modifiers & (2 | 4) && !(modifiers & 1) && key.length === 1
+      ? (modifiers & 8 ? SHIFT_KEY_COMMANDS : KEY_COMMANDS)[key.toLowerCase()]
+      : undefined;
   return {
     key,
     code,
@@ -553,6 +524,97 @@ function decodeKeySpec(spec: string): {
     ...(vk !== undefined ? { windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk } : {}),
   };
 }
+
+/** Where an element can be clicked in its frame's viewport, or why it cannot; undefined when the page did not say. */
+type HitTest = { x: number; y: number } | { coveringElement: string } | { offScreen: true } | undefined;
+
+/** Page helpers of the hit tests: what is on top at a point (open shadow roots included), and a short name for it. */
+const HIT_TEST = `
+  const contains = (root, node) => {
+    for (let n = node; n; n = n.parentElement ?? (n.getRootNode && n.getRootNode().host) ?? null) {
+      if (n === root) return true;
+    }
+    return false;
+  };
+  const pierce = (el, x, y) => {
+    let top = document.elementFromPoint(x, y);
+    const seen = new Set();
+    while (top && !seen.has(top)) {
+      seen.add(top);
+      const root = top.shadowRoot;
+      if (root && typeof root.elementFromPoint === "function") {
+        const inner = root.elementFromPoint(x, y);
+        if (inner && inner !== top) { top = inner; continue; }
+      }
+      const ownRoot = el.getRootNode ? el.getRootNode() : null;
+      if (ownRoot && ownRoot.nodeType === 11 && ownRoot.host === top && typeof ownRoot.elementFromPoint === "function") {
+        const inner = ownRoot.elementFromPoint(x, y);
+        if (inner && inner !== top) { top = inner; continue; }
+      }
+      break;
+    }
+    return top;
+  };
+  const nameOf = (top) => {
+    const tag = top.tagName.toLowerCase();
+    const id = top.id ? "#" + top.id : "";
+    const classes = top.classList && top.classList.length > 0 ? "." + Array.from(top.classList).slice(0, 2).join(".") : "";
+    const label = String(top.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 60);
+    return "<" + tag + id + classes + (label ? ' "' + label + '"' : "") + ">";
+  };
+`;
+
+/** Page helper: where an iframe's own viewport starts in the page around it. */
+const FRAME_ORIGIN = `
+  const frameOrigin = (host) => {
+    const rect = host.getBoundingClientRect();
+    const style = getComputedStyle(host);
+    return {
+      x: rect.left + (host.clientLeft || 0) + (parseFloat(style.paddingLeft) || 0),
+      y: rect.top + (host.clientTop || 0) + (parseFloat(style.paddingTop) || 0),
+    };
+  };
+`;
+
+/**
+ * Runs on an iframe element with a point of the iframe's viewport: scrolls the boxes around the iframe and then the page
+ * until the point shows, and answers with the point in this page, or what this page shows there instead of the iframe.
+ */
+const THROUGH_FRAME = `function(x, y) {
+  ${HIT_TEST}
+  ${FRAME_ORIGIN}
+  const at = () => { const origin = frameOrigin(this); return { x: origin.x + x, y: origin.y + y }; };
+  /** How far to scroll so that value, outside start..end, lands in the middle. */
+  const off = (value, start, end) => (value < start || value >= end ? value - (start + end) / 2 : 0);
+  const show = (box, scroller) => {
+    const point = at();
+    const left = off(point.x, box.left, box.right);
+    const top = off(point.y, box.top, box.bottom);
+    if (left || top) scroller.scrollBy({ left, top, behavior: "instant" });
+  };
+  const up = (el) => el.parentElement ?? (el.getRootNode && el.getRootNode().host) ?? null;
+  for (let box = up(this); box && box !== document.documentElement; box = up(box)) {
+    const style = getComputedStyle(box);
+    if (/auto|scroll|hidden/.test(style.overflowX + " " + style.overflowY)) show(box.getBoundingClientRect(), box);
+  }
+  show({ left: 0, top: 0, right: innerWidth, bottom: innerHeight }, window);
+  const point = at();
+  const px = Math.round(point.x);
+  const py = Math.round(point.y);
+  const top = pierce(this, px, py);
+  if (!top) return { offScreen: true };
+  return top === this ? { x: px, y: py } : { coveringElement: nameOf(top) };
+}`;
+
+/** What browser_check goes by: the control's kind and whether it is on. */
+const CHECK_STATE = `function() {
+  const describe = ${DESCRIBE};
+  const info = describe(this);
+  const today = this.type === "checkbox" || this.type === "radio"
+    ? Boolean(this.checked)
+    : this.getAttribute("aria-checked") === "true";
+  return { role: info ? String(info.role || "").split(/\\s+/)[0] : "", type: info ? info.type : null, checked: today, attached: this.isConnected };
+}`;
 
 export class DirectCdpDriver implements BrowserDriver {
   readonly #opts: Required<Pick<DirectCdpDriverOptions, "guardMs" | "pollMs" | "screencastPollMs">> &
@@ -657,7 +719,6 @@ export class DirectCdpDriver implements BrowserDriver {
     const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
     switch (method) {
       case "Target.attachedToTarget": {
-        if (sessionId !== undefined) break;
         const childId = typeof p.sessionId === "string" ? p.sessionId : undefined;
         const info = (p.targetInfo ?? {}) as Record<string, unknown>;
         if (childId && info.type === "iframe") {
@@ -666,7 +727,10 @@ export class DirectCdpDriver implements BrowserDriver {
             type: "iframe",
             url: typeof info.url === "string" ? info.url : undefined,
             parentFrameId: typeof info.parentFrameId === "string" ? info.parentFrameId : undefined,
+            ...(sessionId !== undefined ? { parentSessionId: sessionId } : {}),
           });
+          // A session only attaches the frames of its own page: each one has to ask for the frames nested in it.
+          void this.#send(win, "Target.setAutoAttach", AUTO_ATTACH, childId).catch(this.#tolerated);
           void this.#send(win, "Runtime.addBinding", { name: win.downloadBinding }, childId).catch(this.#tolerated);
           if (win.inspection.network) {
             void this.#send(win, "Network.enable", NETWORK_ENABLE_PARAMS, childId).catch(this.#tolerated);
@@ -677,15 +741,8 @@ export class DirectCdpDriver implements BrowserDriver {
         break;
       }
       case "Target.detachedFromTarget": {
-        if (sessionId !== undefined) break;
         const childId = typeof p.sessionId === "string" ? p.sessionId : undefined;
-        if (childId) {
-          win.childSessions.delete(childId);
-          win.fetchKeys.delete(childId);
-          for (const doc of [...win.docs.values()]) {
-            if (doc.sessionId === childId) this.#retireFrame(win, doc.frameId);
-          }
-        }
+        if (childId) this.#dropChildSession(win, childId);
         break;
       }
       case "Target.targetInfoChanged": {
@@ -703,6 +760,7 @@ export class DirectCdpDriver implements BrowserDriver {
         if (!sessionId && !frame.parentId) {
           win.mainFrameId = frame.id;
           if (typeof frame.url === "string") win.url = frame.url;
+          win.addressSeq++;
           win.docs.clear();
           win.docGeneration++;
           win.docSettled = false;
@@ -726,6 +784,7 @@ export class DirectCdpDriver implements BrowserDriver {
       case "Page.navigatedWithinDocument": {
         if (typeof p.frameId === "string" && p.frameId === win.mainFrameId && typeof p.url === "string") {
           win.url = p.url;
+          win.addressSeq++;
           void this.#look(win);
           this.#nudgeScreencast(win);
         }
@@ -806,6 +865,18 @@ export class DirectCdpDriver implements BrowserDriver {
     const url = tab.url === "about:blank" ? "" : tab.url;
     await this.#opts.source.close(tab.tabId).catch(this.#tolerated);
     this.#emit({ type: "popup", key: opener.key, url });
+  }
+
+  /** A frame's session ended, and with it the sessions of the frames nested in it. */
+  #dropChildSession(win: WindowState, childId: string): void {
+    win.childSessions.delete(childId);
+    win.fetchKeys.delete(childId);
+    for (const doc of [...win.docs.values()]) {
+      if (doc.sessionId === childId) this.#retireFrame(win, doc.frameId);
+    }
+    for (const [id, child] of [...win.childSessions]) {
+      if (child.parentSessionId === childId) this.#dropChildSession(win, id);
+    }
   }
 
   #retireFrame(win: WindowState, frameId: string): void {
@@ -918,11 +989,7 @@ export class DirectCdpDriver implements BrowserDriver {
     await this.#send(win, "Page.enable").catch(this.#tolerated);
     await this.#send(win, "Page.setLifecycleEventsEnabled", { enabled: true }).catch(this.#tolerated);
     await this.#send(win, "Page.setInterceptFileChooserDialog", { enabled: true }).catch(this.#tolerated);
-    await this.#send(win, "Target.setAutoAttach", {
-      autoAttach: true,
-      waitForDebuggerOnStart: false,
-      flatten: true,
-    }).catch(this.#tolerated);
+    await this.#send(win, "Target.setAutoAttach", AUTO_ATTACH).catch(this.#tolerated);
     await this.#send(win, "Runtime.addBinding", { name: win.downloadBinding }).catch((error) =>
       this.#opts.log.warn("browser.download_binding_failed", classifyError(error)),
     );
@@ -934,12 +1001,18 @@ export class DirectCdpDriver implements BrowserDriver {
   }
 
   openWindow(key: string, url?: string): Promise<PageInfo> {
+    // Nobody waits for an attempt that took too long: a tab it still opens would have no owner, so it is closed.
+    let gaveUp = false;
+    const stillWanted = () => {
+      if (gaveUp) throw new Error("the browser took too long to open it");
+    };
     const run = async (): Promise<PageInfo> => {
       if (this.#stopped) throw new Error("The browser is shutting down.");
       if (this.#wins.has(key)) await this.closeWindow(key);
       const lent = url === LENT_URL;
       const size = this.#opts.window ?? { width: 1280, height: 900 };
       let tab: OpenedTab | undefined;
+      let opened: WindowState | undefined;
       try {
         if (lent) {
           if (!this.#opts.source.adoptLent) throw new Error("This browser has no lent tabs");
@@ -947,6 +1020,7 @@ export class DirectCdpDriver implements BrowserDriver {
         } else {
           tab = await this.#opts.source.open("about:blank", size);
         }
+        stillWanted();
         const downloadBinding = `${DOWNLOAD_BINDING_PREFIX}${randomBytes(8).toString("hex")}`;
         const downloadNonce = randomBytes(16).toString("hex");
         let win!: WindowState;
@@ -957,7 +1031,6 @@ export class DirectCdpDriver implements BrowserDriver {
           started: (name, totalBytes) => this.#emit({ type: "download.started", key: win.key, name, totalBytes }),
           completed: (download) => {
             win.lastInterceptedDownloadAt = Date.now();
-            win.lastInterceptedDownloadName = download.name;
             this.#emit({
               type: "download",
               key: win.key,
@@ -1000,6 +1073,7 @@ export class DirectCdpDriver implements BrowserDriver {
           lastEmittedUrl: tab.url,
           pointer: { x: Math.round(size.width / 2), y: Math.round(size.height / 2) },
           docGeneration: 1,
+          addressSeq: 0,
           docSettled: false,
           expectNetQuiet: false,
           netQuietSeen: false,
@@ -1022,9 +1096,11 @@ export class DirectCdpDriver implements BrowserDriver {
           listeners: new Map(),
           inspection: {},
         };
+        opened = win;
         this.#wins.set(key, win);
         this.#byTab.set(tab.tabId, win);
         await this.#setupWindow(win);
+        stillWanted();
         if (url && !lent) {
           await this.goto(key, url);
         } else {
@@ -1034,20 +1110,23 @@ export class DirectCdpDriver implements BrowserDriver {
           if (frame?.frameTree?.frame?.url) win.url = frame.frameTree.frame.url;
           win.title = await this.#readTitle(win).catch(() => win.title);
         }
+        stillWanted();
         return { url: win.url, title: win.title };
       } catch (error) {
         if (tab) {
           await this.#opts.source.close(tab.tabId).catch(this.#tolerated);
         }
-        this.#wins.delete(key);
+        // A later attempt may hold the key by now.
+        if (opened && this.#wins.get(key) === opened) this.#wins.delete(key);
         if (tab) this.#byTab.delete(tab.tabId);
         throw new Error(`Could not open a browser window: ${first(error)}`);
       }
     };
-    const next = this.#chain.current.then(
-      () => this.#guard("open window", run, this.#opts.guardMs),
-      () => this.#guard("open window", run, this.#opts.guardMs),
-    );
+    const open = () =>
+      this.#guard("open window", run, this.#opts.guardMs, () => {
+        gaveUp = true;
+      });
+    const next = this.#chain.current.then(open, open);
     this.#chain.current = next.catch(() => undefined);
     return next;
   }
@@ -1116,7 +1195,7 @@ export class DirectCdpDriver implements BrowserDriver {
         };
         const existing = frames.get(frame.id);
         if (!existing || sessionId) frames.set(frame.id, desc);
-        if (!frame.parentId) mainFrameId = frame.id;
+        if (!frame.parentId && sessionId === undefined) mainFrameId = frame.id;
       }
       for (const child of frameTree.childFrames ?? []) visit(child, sessionId);
     };
@@ -1124,13 +1203,18 @@ export class DirectCdpDriver implements BrowserDriver {
       | { frameTree?: unknown }
       | undefined;
     if (root?.frameTree) visit(root.frameTree);
-    for (const [sessionId, info] of [...win.childSessions]) {
-      if (info.type && info.type !== "iframe") continue;
-      const tree = (await within(this.#send(win, "Page.getFrameTree", {}, sessionId).catch(this.#tolerated), 5_000)) as
-        | { frameTree?: unknown }
-        | undefined;
-      if (tree?.frameTree) visit(tree.frameTree, sessionId);
-    }
+    const trees = await Promise.all(
+      [...win.childSessions]
+        .filter(([, info]) => !info.type || info.type === "iframe")
+        .map(async ([sessionId]) => ({
+          sessionId,
+          tree: (await within(
+            this.#send(win, "Page.getFrameTree", {}, sessionId).catch(this.#tolerated),
+            FRAME_TREE_MS,
+          )) as { frameTree?: unknown } | undefined,
+        })),
+    );
+    for (const { sessionId, tree } of trees) if (tree?.frameTree) visit(tree.frameTree, sessionId);
     return { mainFrameId, frames: [...frames.values()] };
   }
 
@@ -1145,7 +1229,16 @@ export class DirectCdpDriver implements BrowserDriver {
   }
 
   async #refreshDocs(win: WindowState): Promise<FrameDoc[]> {
-    const { mainFrameId, frames } = await this.#collectFrames(win);
+    let addressSeq = win.addressSeq;
+    let listedGeneration = win.docGeneration;
+    let collected = await this.#collectFrames(win);
+    // The page navigated while its frames were being listed: that list is of the page before.
+    for (let again = 0; again < 2 && win.docGeneration !== listedGeneration && !win.closing; again++) {
+      addressSeq = win.addressSeq;
+      listedGeneration = win.docGeneration;
+      collected = await this.#collectFrames(win);
+    }
+    const { mainFrameId, frames } = collected;
     if (!mainFrameId) return [...win.docs.values()];
     if (win.mainFrameId && win.mainFrameId !== mainFrameId) win.docs.clear();
     win.mainFrameId = mainFrameId;
@@ -1212,7 +1305,7 @@ export class DirectCdpDriver implements BrowserDriver {
     for (const frameId of [...win.docs.keys()]) {
       if (!present.has(frameId) && frameId !== mainDoc.frameId) win.docs.delete(frameId);
     }
-    if (mainDesc.url) win.url = mainDesc.url;
+    if (mainDesc.url && win.addressSeq === addressSeq) win.url = mainDesc.url;
     return [...win.docs.values()];
   }
 
@@ -1536,6 +1629,9 @@ export class DirectCdpDriver implements BrowserDriver {
     if (!matched || !this.#pageDownloadCanStart(win)) {
       if (hint) this.#removeDownloadHint(win, hint);
       await this.#continueResponse(win, e.requestId, sessionId);
+      // An answer without content leaves the page where it is: a click that waits for a new page is done.
+      if (isNoContent(status) && sessionId === undefined && !isSubframeRequest(e.frameId, win.mainFrameId))
+        this.#wakeInterceptedDownloads(win);
       return;
     }
     if (hint) this.#removeDownloadHint(win, hint);
@@ -1567,7 +1663,6 @@ export class DirectCdpDriver implements BrowserDriver {
     const totalBytes = Number.isFinite(declared) && declared > 0 ? Math.floor(declared) : 0;
     this.#emit({ type: "download.started", key: win.key, name, totalBytes });
     win.lastInterceptedDownloadAt = Date.now();
-    win.lastInterceptedDownloadName = name;
     const limit = this.#downloadLimit?.() ?? DEFAULT_DOWNLOAD_LIMIT;
     const captured = await readPausedResponse(
       { send: (method, params) => this.#send(win, method, params, sessionId) },
@@ -2105,7 +2200,8 @@ export class DirectCdpDriver implements BrowserDriver {
           meta = { ...(doc.meta.get(backendNodeId) ?? {}) };
           map.set(backendNodeId, meta);
         }
-        if (meta.frameId !== undefined) continue;
+        // An iframe element the page took out and put back has a new frame: a remembered id counts only while it is open.
+        if (meta.frameId !== undefined && win.docs.has(meta.frameId)) continue;
         try {
           const described = (await this.#send(win, "DOM.describeNode", { backendNodeId }, doc.sessionId)) as {
             node?: { frameId?: string };
@@ -2207,7 +2303,7 @@ export class DirectCdpDriver implements BrowserDriver {
         const childDoc = win.docs.get(childFrameId);
         if (childDoc) childLines = renderDocRoot(childDoc, depth + 1, rendered);
       } else if (role === "link" && elementMeta?.href) {
-        childLines.push(`${"  ".repeat(depth + 1)}- /url: ${String(elementMeta.href)}`);
+        childLines.push(`${"  ".repeat(depth + 1)}- /url: ${linkAddress(String(elementMeta.href))}`);
       }
       if (!childFrameId && !(role === "link" && elementMeta?.href)) {
         const skipText = TEXT_CHILD_SKIP_ROLES.has(role) && name !== "";
@@ -2466,12 +2562,8 @@ export class DirectCdpDriver implements BrowserDriver {
     if (state.disabled) throw new BrowserActionError({ reason: "disabled" }, win.url);
   }
 
-  async #covered(
-    win: WindowState,
-    doc: FrameDoc,
-    world: IsolatedWorld,
-    backendNodeId: number,
-  ): Promise<{ coveringElement: string } | { offScreen: true } | { point: HumanPoint } | undefined> {
+  /** Where in its own frame the element can be clicked, or what hides it there. */
+  async #covered(win: WindowState, doc: FrameDoc, world: IsolatedWorld, backendNodeId: number): Promise<HitTest> {
     try {
       const result = (await this.#callOn(
         win,
@@ -2479,66 +2571,74 @@ export class DirectCdpDriver implements BrowserDriver {
         world,
         backendNodeId,
         `function() {
-          const contains = (root, node) => {
-            for (let n = node; n; ) {
-              if (n === root) return true;
-              const parent = n.parentElement ?? (n.getRootNode && n.getRootNode().host) ?? null;
-              n = parent;
-            }
-            return false;
-          };
-          const pierce = (x, y) => {
-            let top = document.elementFromPoint(x, y);
-            if (!top) return null;
-            const seen = new Set();
-            while (top && !seen.has(top)) {
-              seen.add(top);
-              const root = top.shadowRoot;
-              if (root && typeof root.elementFromPoint === "function") {
-                const inner = root.elementFromPoint(x, y);
-                if (inner && inner !== top) { top = inner; continue; }
-              }
-              const ownRoot = this.getRootNode ? this.getRootNode() : null;
-              if (ownRoot && ownRoot.nodeType === 11 && ownRoot.host === top && typeof ownRoot.elementFromPoint === "function") {
-                const inner = ownRoot.elementFromPoint(x, y);
-                if (inner && inner !== top) { top = inner; continue; }
-              }
-              break;
-            }
-            return top;
-          };
+          ${HIT_TEST}
           const rawRects = this.getClientRects ? Array.from(this.getClientRects()) : [];
           const rects = rawRects.filter((r) => r.width > 0 && r.height > 0);
           if (rects.length === 0) rects.push(this.getBoundingClientRect());
           let firstTop = null;
-          let sawAnyPoint = false;
           for (const rect of rects) {
             const x = Math.round(rect.left + rect.width / 2);
             const y = Math.round(rect.top + rect.height / 2);
-            const top = pierce(x, y);
+            const top = pierce(this, x, y);
             if (!top) continue;
-            sawAnyPoint = true;
-            if (contains(this, top) || (top.tagName === "LABEL" && top.control === this)) {
-              return { x, y };
-            }
+            if (contains(this, top) || (top.tagName === "LABEL" && top.control === this)) return { x, y };
             if (!firstTop) firstTop = top;
           }
-          if (!sawAnyPoint) return { offScreen: true };
-          const top = firstTop;
-          const tag = top.tagName.toLowerCase();
-          const id = top.id ? "#" + top.id : "";
-          const classes = top.classList && top.classList.length > 0 ? "." + Array.from(top.classList).slice(0, 2).join(".") : "";
-          const label = String(top.textContent || "").replace(/\\s+/g, " ").trim().slice(0, 60);
-          return { coveringElement: "<" + tag + id + classes + (label ? ' "' + label + '"' : "") + ">" };
+          return firstTop ? { coveringElement: nameOf(firstTop) } : { offScreen: true };
         }`,
-      )) as { coveringElement?: string; offScreen?: boolean; x?: number; y?: number } | null;
-      if (!result) return undefined;
-      if (result.offScreen) return { offScreen: true };
-      if (typeof result.x === "number" && typeof result.y === "number") return { point: { x: result.x, y: result.y } };
-      return result.coveringElement ? { coveringElement: result.coveringElement } : undefined;
+      )) as HitTest | null;
+      return result ?? undefined;
     } catch {
       return undefined;
     }
+  }
+
+  #hitPoint(win: WindowState, hit: NonNullable<HitTest>): HumanPoint {
+    if ("offScreen" in hit) throw new BrowserActionError({ reason: "off-screen" }, win.url);
+    if ("coveringElement" in hit)
+      throw new BrowserActionError({ reason: "covered", coveringElement: hit.coveringElement }, win.url);
+    return { x: hit.x, y: hit.y };
+  }
+
+  /**
+   * The point of the tab at which the element can be clicked. For an element in an iframe each page around it scrolls the
+   * iframe's point into view and is asked what it shows there, so a banner of the outer page counts as covering too.
+   */
+  async #clickablePoint(
+    win: WindowState,
+    doc: FrameDoc,
+    world: IsolatedWorld,
+    backendNodeId: number,
+    rect: Rect,
+  ): Promise<HumanPoint> {
+    const hit = await this.#covered(win, doc, world, backendNodeId);
+    let point = hit
+      ? this.#hitPoint(win, hit)
+      : { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
+    for (let inner = doc; inner.parentFrameId; ) {
+      const parent = win.docs.get(inner.parentFrameId);
+      const host = parent ? await this.#frameHost(win, parent, inner) : undefined;
+      if (!parent || host === undefined) throw new BrowserActionError({ reason: "stale" }, win.url);
+      const parentWorld = await this.#openWorld(win, parent);
+      const through = (await this.#callOn(win, parent, parentWorld, host, THROUGH_FRAME, [
+        point.x,
+        point.y,
+      ])) as NonNullable<HitTest>;
+      point = this.#hitPoint(win, through);
+      inner = parent;
+    }
+    // Chromium sends input to an iframe's process by what it last drew: after a scroll that has to be the new place.
+    if (doc.parentFrameId) await this.#afterPaint(win);
+    return point;
+  }
+
+  /** The iframe element that shows a frame, in the page around it. */
+  async #frameHost(win: WindowState, parent: FrameDoc, doc: FrameDoc): Promise<number | undefined> {
+    if (doc.hostBackendNodeId !== undefined) return doc.hostBackendNodeId;
+    const owner = (await this.#send(win, "DOM.getFrameOwner", { frameId: doc.frameId }, parent.sessionId).catch(
+      this.#tolerated,
+    )) as { backendNodeId?: number } | undefined;
+    return owner?.backendNodeId;
   }
 
   async #frameOffset(win: WindowState, doc: FrameDoc): Promise<HumanPoint> {
@@ -2554,17 +2654,9 @@ export class DirectCdpDriver implements BrowserDriver {
       parent,
       world,
       host,
-      `function() { const r = this.getBoundingClientRect(); return { x: r.x + (this.clientLeft || 0), y: r.y + (this.clientTop || 0) }; }`,
+      `function() { ${FRAME_ORIGIN} return frameOrigin(this); }`,
     )) as { x: number; y: number };
     return addPoint(parentOffset, info);
-  }
-
-  async #absoluteCenter(win: WindowState, doc: FrameDoc, rect: Rect): Promise<HumanPoint> {
-    const offset = await this.#frameOffset(win, doc);
-    return {
-      x: Math.round(offset.x + rect.x + rect.width / 2),
-      y: Math.round(offset.y + rect.y + rect.height / 2),
-    };
   }
 
   async #mouseClickAt(win: WindowState, point: HumanPoint): Promise<void> {
@@ -2735,25 +2827,11 @@ export class DirectCdpDriver implements BrowserDriver {
     world: IsolatedWorld,
     backendNodeId: number,
     signal: AbortSignal,
-    options: { human?: boolean; checkCovered?: boolean } = {},
+    options: { human?: boolean } = {},
   ): Promise<HumanPoint> {
     const state = await this.#elementState(win, doc, world, backendNodeId, { scroll: true });
     this.#checkState(win, state);
-    let point: HumanPoint;
-    if (options.checkCovered !== false) {
-      const covered = await this.#covered(win, doc, world, backendNodeId);
-      if (covered && "offScreen" in covered) throw new BrowserActionError({ reason: "off-screen" }, win.url);
-      if (covered && "coveringElement" in covered)
-        throw new BrowserActionError({ reason: "covered", coveringElement: covered.coveringElement }, win.url);
-      if (covered && "point" in covered) {
-        const offset = await this.#frameOffset(win, doc);
-        point = { x: Math.round(offset.x + covered.point.x), y: Math.round(offset.y + covered.point.y) };
-      } else {
-        point = await this.#absoluteCenter(win, doc, state.rect!);
-      }
-    } else {
-      point = await this.#absoluteCenter(win, doc, state.rect!);
-    }
+    const point = await this.#clickablePoint(win, doc, world, backendNodeId, state.rect!);
     if (options.human) {
       await this.#movePointerHuman(win, point, signal);
       this.#throwIfAborted(win, signal);
@@ -3175,7 +3253,7 @@ export class DirectCdpDriver implements BrowserDriver {
       const { doc, backendNodeId } = target;
       const state = await this.#elementState(win, doc, world, backendNodeId, { scroll: true });
       this.#checkState(win, state);
-      const point = await this.#absoluteCenter(win, doc, state.rect!);
+      const point = await this.#clickablePoint(win, doc, world, backendNodeId, state.rect!);
       if (this.#humanInput()) await this.#movePointerHuman(win, point, signal);
       else {
         await this.#send(win, "Input.dispatchMouseEvent", {
@@ -3198,27 +3276,38 @@ export class DirectCdpDriver implements BrowserDriver {
       const { doc, backendNodeId } = target;
       const state = await this.#elementState(win, doc, world, backendNodeId, { scroll: true });
       this.#checkState(win, state);
-      const info = (await this.#callOn(
-        win,
-        doc,
-        world,
-        backendNodeId,
-        `function() {
-          const describe = ${DESCRIBE};
-          const info = describe(this);
-          const today = this.type === "checkbox" || this.type === "radio"
-            ? Boolean(this.checked)
-            : this.getAttribute("aria-checked") === "true";
-          return { role: info ? String(info.role || "").split(/\\s+/)[0] : "", type: info ? info.type : null, checked: today };
-        }`,
-      )) as { role: string; type: string | null; checked: boolean };
+      const read = async () =>
+        (await this.#callOn(win, doc, world, backendNodeId, CHECK_STATE)) as {
+          role: string;
+          type: string | null;
+          checked: boolean;
+          attached?: boolean;
+        };
+      const info = await read();
       if (!checked && (info.role === "radio" || info.type === "radio"))
         throw new BrowserActionError({ reason: "radio-uncheck" }, win.url);
       if (info.role !== "checkbox" && info.role !== "radio" && info.role !== "switch")
         throw new BrowserActionError({ reason: "not-checkable" }, win.url);
       if (info.checked === checked) return true;
       await this.#clickTarget(win, doc, world, backendNodeId, signal, { human: false });
-      return false;
+      for (const deadline = Date.now() + CHECK_SETTLE_MS; ; await sleep(50)) {
+        // The click loaded another page: the box went with the old one.
+        if (win.docs.get(doc.frameId) !== doc) return false;
+        let now: Awaited<ReturnType<typeof read>>;
+        try {
+          now = await read();
+        } catch (error) {
+          if (win.docs.get(doc.frameId) !== doc) return false;
+          throw error;
+        }
+        if (now.checked === checked && now.attached !== false) return false;
+        // The page drew the control anew: its replacement shows the state.
+        if (now.attached === false) throw new BrowserActionError({ reason: "stale" }, win.url);
+        if (Date.now() >= deadline)
+          throw new Error(
+            `it is still ${checked ? "unchecked" : "checked"} after the click. The page may have refused the change.`,
+          );
+      }
     });
   }
 
@@ -3291,10 +3380,7 @@ export class DirectCdpDriver implements BrowserDriver {
             win.lastInterceptedDownloadAt !== undefined &&
             Date.now() - win.lastInterceptedDownloadAt < 15_000
           ) {
-            const name = win.lastInterceptedDownloadName;
-            throw new Error(
-              `That address started a download${name ? ` (${JSON.stringify(name)})` : ""}; it was saved to the Library. Use browser_wait with download=true to get it.`,
-            );
+            throw new Error(DOWNLOAD_STARTED);
           }
           if (/ERR_BLOCKED_BY_CLIENT/.test(errorText)) throw new Error("That navigation was blocked.");
           if (!/Timeout/i.test(errorText)) throw new Error(`Could not load ${url.slice(0, 200)}: ${errorText}`);
@@ -3341,11 +3427,10 @@ export class DirectCdpDriver implements BrowserDriver {
       async () => {
         const deadline = Date.now() + timeoutMs;
         if (condition.target === "url") {
-          const match = condition.value.includes("*") ? globToRegExp(condition.value) : undefined;
+          const matches = urlMatcher(condition.value);
           for (;;) {
             const info = await this.pageInfo(key).catch(() => ({ url: win.url, title: win.title }));
-            const hit = match ? match.test(info.url) : info.url.includes(condition.value);
-            if (hit) return true;
+            if (matches(info.url)) return true;
             const left = deadline - Date.now();
             if (left <= 0) return false;
             await sleep(Math.min(left, 50));

@@ -141,7 +141,7 @@ describe("installSaveFilePicker", () => {
     expect(clicked).toEqual([{ download: "report.pdf", href: "blob:rei-test" }]);
     expect(objects[0]!.type).toBe("application/pdf");
     expect(await objects[0]!.text()).toBe("pdf data");
-    expect(deleted).toHaveLength(1);
+    expect(deleted).toEqual([]);
     expect(opened[0]).toMatchObject({ name: expect.stringMatching(/^rei-save-/) });
     expect(native).not.toHaveBeenCalled();
   });
@@ -152,10 +152,30 @@ describe("installSaveFilePicker", () => {
     await writable.write(new TextEncoder().encode("draft"));
     await writable.abort();
     expect(clicked).toEqual([]);
-    expect(deleted).toHaveLength(1);
+    expect(deleted).toEqual([]);
     page.__reiSaveFilePickerActive = false;
     expect(await page.showSaveFilePicker!({ suggestedName: "native.txt" })).toEqual({ name: "native" });
     expect(native).toHaveBeenCalledOnce();
+  });
+
+  it("saves again through a handle the page kept, and drops its file when the page goes", async () => {
+    const messages = installDeliverBinding();
+    const handle = await page.showSaveFilePicker!({ suggestedName: "drawing.json" });
+    for (const text of ["first", "second"]) {
+      const writable = await handle.createWritable();
+      await writable.write(new TextEncoder().encode(text));
+      await writable.close();
+      await vi.runAllTimersAsync();
+      expect(deleted).toEqual([]); // the handle still has its file
+    }
+    const sent = messages
+      .filter((message) => message.type === "chunk")
+      .map((message) => Buffer.from(String(message.data), "base64").toString("utf8"));
+    expect(sent).toEqual(["first", "second"]);
+    window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
+    expect(deleted).toEqual([]);
+    window.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: false }));
+    expect(deleted).toContain(opened[0]!.name);
   });
 
   it("finishes when the page closes the writable through getWriter()", async () => {
@@ -167,7 +187,7 @@ describe("installSaveFilePicker", () => {
     await vi.runAllTimersAsync();
     expect(clicked).toEqual([{ download: "writer.txt", href: "blob:rei-test" }]);
     expect(await objects[0]!.text()).toBe("from writer");
-    expect(deleted).toHaveLength(1);
+    expect(deleted).toEqual([]);
   });
 
   it("finishes and does not download when a piped stream aborts through the writer", async () => {
@@ -177,7 +197,7 @@ describe("installSaveFilePicker", () => {
     await writer.abort("canceled");
     await vi.runAllTimersAsync();
     expect(clicked).toEqual([]);
-    expect(deleted).toHaveLength(1);
+    expect(deleted).toEqual([]);
   });
 
   it("delivers write/close through the page download binding without synthesizing an anchor", async () => {
@@ -192,7 +212,7 @@ describe("installSaveFilePicker", () => {
     await vi.runAllTimersAsync();
     expect(clicked).toEqual([]);
     expect(objects).toEqual([]);
-    expect(deleted).toHaveLength(1);
+    expect(deleted).toEqual([]);
     const start = messages.find((message) => message.type === "start")!;
     expect(start).toMatchObject({
       nonce: "save-nonce",

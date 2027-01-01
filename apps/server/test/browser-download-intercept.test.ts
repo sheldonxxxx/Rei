@@ -461,7 +461,11 @@ describe("PageDownloadReceiver", () => {
 describe("download helpers", () => {
   it("classifies attachment dispositions and binary MIME types", () => {
     expect(isAttachmentDisposition('attachment; filename="a.pdf"')).toBe(true);
+    expect(isAttachmentDisposition(" Attachment ;filename=a.pdf")).toBe(true);
+    expect(isAttachmentDisposition("attachment")).toBe(true);
     expect(isAttachmentDisposition('inline; filename="attachment.pdf"')).toBe(false);
+    expect(isAttachmentDisposition('inline; filename="my attachment.pdf"')).toBe(false);
+    expect(isAttachmentDisposition("")).toBe(false);
     expect(isDownloadableContentType("application/octet-stream")).toBe(true);
     expect(isDownloadableContentType("application/zip; charset=binary")).toBe(true);
     expect(isDownloadableContentType("application/x-7z-compressed")).toBe(true);

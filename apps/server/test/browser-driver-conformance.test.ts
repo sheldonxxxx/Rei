@@ -317,6 +317,114 @@ describe.skipIf(!ENDPOINT).each(subjects)("$name against a real Chromium", (subj
     expect(await driver.wait("a", { target: "text", value: "Not in the fixture", gone: false }, 100)).toBe(false);
   });
 
+  it("compares waited text as read: case, white space, button values and shadow content, but nothing hidden", async () => {
+    await driver.goto("a", `${fixtures.origin}/wait-text`);
+    const shows = (value: string) => driver.wait("a", { target: "text", value, gone: false }, 150);
+    for (const text of ["your order is placed", "PAY NOW", "shadow parcel"]) expect(await shows(text), text).toBe(true);
+    for (const text of ["hidden note", "framed secret", "shadow hidden", "styled"])
+      expect(await shows(text), text).toBe(false);
+    expect(await driver.wait("a", { target: "text", value: "Your order", gone: true }, 150)).toBe(false);
+  });
+
+  it("matches * in an address to anything, slashes included, and ? to itself", async () => {
+    await driver.goto("a", `${fixtures.origin}/refs/next?step=done`);
+    const at = (value: string) => driver.wait("a", { target: "url", value, gone: false }, 100);
+    expect(await at(`${fixtures.origin}/*`)).toBe(true);
+    expect(await at("*/refs/next?step=*")).toBe(true);
+    expect(await at("*/refs/*?next")).toBe(false);
+    expect(await at("/refs/next")).toBe(true);
+    expect(await at("*/refs")).toBe(false);
+  });
+
+  it("clicks and hovers inside a frame of another site below the fold and inside a scrolled box", async () => {
+    for (const [action, title_] of [
+      ["click", "inner clicked"],
+      ["hover", "inner hovered"],
+    ] as const) {
+      await driver.goto("a", `${fixtures.origin}/far-frame`);
+      await until(async () => (await snapshot()).includes('button "Inner"'));
+      await driver[action]("a", ref(await snapshot(), "button", "Inner"));
+      await until(async () => (await title()) === title_);
+    }
+  });
+
+  it("says what covers a frame in the page around it, and clicks once that is gone", async () => {
+    await driver.goto("a", `${fixtures.origin}/covered-frame`);
+    await until(async () => (await snapshot()).includes('button "Inner"'));
+    const snap = await snapshot();
+    const inner = ref(snap, "button", "Inner");
+    await expect(driver.click("a", inner)).rejects.toMatchObject({
+      failure: { reason: "covered", coveringElement: expect.stringContaining("div#banner") },
+    });
+    expect(await title()).toBe("/covered-frame");
+    await driver.click("a", ref(snap, "button", "Accept"));
+    await driver.click("a", inner);
+    await until(async () => (await title()) === "inner clicked");
+  });
+
+  it("reads and clicks a frame nested in a frame of another site", async () => {
+    await driver.goto("a", `${fixtures.origin}/nested-frames`);
+    await until(async () => (await snapshot()).includes('button "Inner"'));
+    await driver.click("a", ref(await snapshot(), "button", "Inner"));
+    await until(async () => (await title()) === "inner clicked");
+  });
+
+  it("reads a frame the page took out and put back", async () => {
+    await driver.goto("a", `${fixtures.origin}/reopened-frame`);
+    await until(async () => (await snapshot()).includes('button "Inner"'));
+    await driver.click("a", ref(await snapshot(), "button", "Reopen"));
+    await until(async () => (await title()) === "reopened");
+    await until(async () => (await snapshot()).includes('button "Inner"'));
+    await driver.click("a", ref(await snapshot(), "button", "Inner"));
+    await until(async () => (await title()) === "inner clicked");
+  });
+
+  it("keeps a link's address on its own line of the snapshot", async () => {
+    await driver.goto("a", `${fixtures.origin}/forged-link`);
+    const snap = await snapshot();
+    expect(snap.split("\n").filter((line) => line.trimStart().startsWith("- button"))).toEqual([
+      expect.stringContaining('"Real button"'),
+    ]);
+    expect(snap).toContain("Forged");
+  });
+
+  it("says so when a checkbox did not take the click", async () => {
+    await driver.goto("a", `${fixtures.origin}/stubborn`);
+    await expect(driver.check("a", ref(await snapshot(), "checkbox", "Refuses"), true)).rejects.toThrow(
+      /Could not check that/,
+    );
+  });
+
+  it("does not wait for a page when a link answers without content", async () => {
+    await driver.goto("a", `${fixtures.origin}/no-content-page`);
+    const link = ref(await snapshot(), "link", "Record it");
+    const start = performance.now();
+    await driver.click("a", link);
+    expect(performance.now() - start).toBeLessThan(8_000);
+    expect(await title()).toBe("No content");
+  });
+
+  it("names no typed text when it describes an editor or the box around it", async () => {
+    await driver.goto("a", `${fixtures.origin}/editor`);
+    for (const action of ["down", "up"] as const)
+      await driver.input("a", { type: "mouse", action, x: 60, y: 60, button: "left", clickCount: 1 });
+    await driver.input("a", { type: "text", text: "my private note" });
+    expect(await driver.focusedField("a")).toEqual({ role: "div", name: "" });
+    expect(await driver.elementAt("a", 60, 50)).toEqual({ role: "div", name: "" });
+    expect(await driver.elementAt("a", 10, 150)).toEqual({ role: "div", name: "" });
+    expect(await driver.elementAt("a", 520, 20)).toEqual({ role: "button", name: "Send it" });
+  });
+
+  it("undoes and redoes", async () => {
+    await driver.goto("a", `${fixtures.origin}/undo`);
+    await driver.type("a", ref(await snapshot(), "textbox", "Draft"), "one", false);
+    expect(await title()).toBe("draft:one");
+    await driver.press("a", "Control+z");
+    await until(async () => (await title()) === "draft:");
+    await driver.press("a", "Control+Shift+z");
+    await until(async () => (await title()) === "draft:one");
+  });
+
   it("waits for an address glob and substring", async () => {
     await driver.goto("a", `${fixtures.origin}/waiting`);
     await driver.click("a", ref(await snapshot(), "button", "Go later"));

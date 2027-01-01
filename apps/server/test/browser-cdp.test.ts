@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DriverEvent } from "../src/browser/driver.ts";
 import { fieldRefusal } from "../src/browser/effects.ts";
 import { mapSnapshotRefs, snapshotRef } from "../src/browser/snapshot-view.ts";
@@ -281,6 +281,33 @@ describe.skipIf(!ENDPOINT)("CdpBrowserDriver against a real Chromium", () => {
       expect(events.some((event) => event.type === "download.started")).toBe(true);
     } finally {
       await driver.closeWindow(key);
+    }
+  });
+
+  it("keeps a slow download going when another one starts minutes later", async () => {
+    await driver.openWindow("slow");
+    await driver.openWindow("quick");
+    try {
+      await driver.goto("slow", `${fixtures.origin}/slow-attachment-page`);
+      events.length = 0;
+      const start = performance.now();
+      await driver.click("slow", ref(await snapshot("slow"), "link", "Slow report"));
+      expect(performance.now() - start).toBeLessThan(8_000); // a download ends the wait for a new page
+      await until(() => events.some((event) => event.type === "download.started" && event.key === "slow"));
+      const later = Date.now() + 6 * 60_000;
+      vi.spyOn(Date, "now").mockImplementation(() => later + performance.now());
+      await driver.goto("quick", `${fixtures.origin}/download`);
+      await driver.click("quick", ref(await snapshot("quick"), "link", "Download report"));
+      await until(() => events.some((event) => event.type === "download" && event.key === "quick"));
+      await fetch(`${fixtures.origin}/slow-attachment-finish`);
+      await until(() => events.some((event) => event.type === "download" && event.key === "slow"));
+      expect(events.find((event) => event.type === "download" && event.key === "slow")).toMatchObject({
+        download: { state: "complete" },
+      });
+    } finally {
+      vi.restoreAllMocks();
+      await driver.closeWindow("slow");
+      await driver.closeWindow("quick");
     }
   });
 
@@ -763,6 +790,39 @@ describe.skipIf(!ENDPOINT)("CdpBrowserDriver against a real Chromium", () => {
     await d.closeWindow("r");
     await d.close();
   });
+  it("leaves no window behind when opening took too long, and opens it on the next try", async () => {
+    let connect!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      connect = resolve;
+    });
+    const url = new URL("/json/version", ENDPOINT!);
+    const d = new CdpBrowserDriver({
+      endpoint: async () => {
+        await gate;
+        return ((await (await fetch(url)).json()) as { webSocketDebuggerUrl: string }).webSocketDebuggerUrl;
+      },
+      guardMs: 3_000,
+      log: nullLogger,
+    });
+    const pages = async () =>
+      ((await (await fetch(new URL("/json/list", ENDPOINT!))).json()) as { type: string }[]).filter(
+        (target) => target.type === "page",
+      ).length;
+    const before = await pages();
+    try {
+      await expect(d.openWindow("late", URL_B)).rejects.toThrow();
+      connect();
+      await new Promise((r) => setTimeout(r, 1_500));
+      expect(d.hasWindow("late")).toBe(false);
+      expect(await pages()).toBeLessThanOrEqual(before);
+      await d.openWindow("late", URL_B);
+      expect((await d.pageInfo("late")).title).toBe("second");
+    } finally {
+      await d.closeWindow("late").catch(() => undefined);
+      await d.close();
+    }
+  });
+
   it("captures Network and console only while inspection is enabled and detaches on release", async () => {
     const key = "inspect-test";
     await driver.openWindow(key);

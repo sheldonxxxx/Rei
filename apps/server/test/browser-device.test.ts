@@ -15,7 +15,7 @@ import { attachUpgrades } from "../src/node/upgrades.ts";
 import { CONFIGLESS, updateBehavior } from "../src/pi/behavior-settings.ts";
 import { ChromiumTabSource } from "./fixtures/chromium-tab-source.ts";
 import { approve, pending, setProfile, tool, waitPending } from "./helpers/approvals.ts";
-import { type BrowserServer, startBrowserServer } from "./helpers/browser.ts";
+import { type BrowserServer, savedDownload, startBrowserServer } from "./helpers/browser.ts";
 import { until } from "./helpers/client.ts";
 import { PASSWORD } from "./helpers/server.ts";
 import { chat, detail, say } from "./helpers/sessions.ts";
@@ -644,7 +644,7 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
         element: labelName,
       });
       expect(result.last, labelName).toMatchObject({ isError: false });
-      expect(JSON.parse(result.last!.text)).toMatchObject({ name: fileName, size: bytes.length });
+      expect(savedDownload(result.last!.text)).toMatchObject({ name: fileName, size: bytes.length });
     }
 
     // showSaveFilePicker exists only in a secure context; localhost is one even through the test proxy.
@@ -654,7 +654,10 @@ describe.skipIf(!ENDPOINT)("a device's browser in a chat (real Chromium)", () =>
       element: "Save note",
     });
     expect(picker.last!.isError).toBe(false);
-    expect(JSON.parse(picker.last!.text)).toMatchObject({ name: "picker-note.txt", size: "saved via picker".length });
+    expect(savedDownload(picker.last!.text)).toMatchObject({
+      name: "picker-note.txt",
+      size: "saved via picker".length,
+    });
     const names = s.host.plane.store.db
       .all<{ name: string }>("SELECT name FROM attachments WHERE session_id = ? ORDER BY name", id)
       .map((row) => row.name);

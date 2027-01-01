@@ -395,6 +395,14 @@ export class FakeBrowser implements BrowserDriver {
   }
 }
 
+/** What browser_download and a download wait answered: the ids on the first line, the page's name for the file fenced. */
+export function savedDownload(text: string): Record<string, unknown> {
+  const [ids, open, named, end, ...rest] = text.split("\n");
+  if (!open?.startsWith("<<<page-content ") || !end?.startsWith("<<<end page-content ") || rest.length > 0)
+    throw new Error(`not a saved download: ${text}`);
+  return { ...JSON.parse(ids!), ...JSON.parse(named!) };
+}
+
 export type BrowserServer = TestServer & { totpSecret: string; fake: FakeBrowser };
 
 /** A signed-in faux server with the browser on, driven by a FakeBrowser. */
