@@ -30,12 +30,21 @@ import {
 
 const FRAME_LIMITS = { maxWidth: 2000, maxHeight: 2000, maxBytes: Math.floor(4.5 * 1024 * 1024) } as const;
 const MAX_EXEC_OUTPUT = 8 * 1024 * 1024;
+/** Converted audio kept in memory, so that a model's retry or the next turn does not convert it again. */
+const MAX_TRANSCODED_BYTES = 64 * 1024 * 1024;
+/** Files whose metadata is remembered. */
+const MAX_PROBED = 500;
 
 export interface NodeMediaWorkerOptions {
   spoolDir?: string;
   maxSpoolBytes?: number;
   ffmpegBin?: string;
   ffprobeBin?: string;
+}
+
+interface TranscodedAudio {
+  bytes: Uint8Array<ArrayBuffer>;
+  mediaType: "audio/mpeg" | "audio/wav";
 }
 
 interface SpoolEntry {
@@ -75,16 +84,17 @@ export class NodeMediaWorker implements MediaWorker {
   readonly #ffprobeBin: string;
   readonly #spool = new Map<string, SpoolEntry>();
   readonly #inflightSpool = new Map<string, Promise<string>>();
-  readonly #transcoded = new Map<
-    string,
-    Promise<{ bytes: Uint8Array<ArrayBuffer>; mediaType: "audio/mpeg" | "audio/wav" }>
-  >();
+  /** Least recently used first. `bytes` is 0 until the conversion is done. */
+  readonly #transcoded = new Map<string, { work: Promise<TranscodedAudio>; bytes: number }>();
+  #transcodedBytes = 0;
   readonly #probed = new Map<string, Promise<MediaMetadata>>();
   #spoolBytes = 0;
+  /** What an earlier process left in the spool folder (a crash) is removed first: nothing here knows or counts it. */
+  #clean: Promise<void> | undefined;
   #images: ReturnType<typeof createNodePiImages> | undefined;
 
   constructor(options: NodeMediaWorkerOptions = {}) {
-    this.#spoolDir = options.spoolDir ?? join(tmpdir(), "rei-media-spool");
+    this.#spoolDir = options.spoolDir ?? join(tmpdir(), `rei-media-spool-${process.pid}`);
     this.#maxSpoolBytes = options.maxSpoolBytes ?? DEFAULT_MEDIA_SPOOL_MAX_BYTES;
     this.#ffmpegBin = options.ffmpegBin ?? "ffmpeg";
     this.#ffprobeBin = options.ffprobeBin ?? "ffprobe";
@@ -93,6 +103,12 @@ export class NodeMediaWorker implements MediaWorker {
   #imageProcessor(): ReturnType<typeof createNodePiImages> {
     this.#images ??= createNodePiImages();
     return this.#images;
+  }
+
+  async #prepareSpool(): Promise<void> {
+    this.#clean ??= rm(this.#spoolDir, { recursive: true, force: true }).catch(() => undefined);
+    await this.#clean;
+    await mkdir(this.#spoolDir, { recursive: true });
   }
 
   async #spoolAttachment(attachments: AttachmentService, row: AttachmentRow): Promise<string> {
@@ -113,7 +129,7 @@ export class NodeMediaWorker implements MediaWorker {
     const active = this.#inflightSpool.get(key);
     if (active) return active;
     const work = (async () => {
-      await mkdir(this.#spoolDir, { recursive: true });
+      await this.#prepareSpool();
       const target = join(this.#spoolDir, key);
       const temp = `${target}.${crypto.randomUUID()}.tmp`;
       const { body, size } = await attachments.open(row);
@@ -150,7 +166,7 @@ export class NodeMediaWorker implements MediaWorker {
   }
 
   async #withTempDir<T>(fn: (dir: string) => Promise<T>): Promise<T> {
-    await mkdir(this.#spoolDir, { recursive: true });
+    await this.#prepareSpool();
     const dir = await mkdtemp(join(this.#spoolDir, "work-"));
     try {
       return await fn(dir);
@@ -176,6 +192,7 @@ export class NodeMediaWorker implements MediaWorker {
       throw error;
     });
     this.#probed.set(row.object_id, work);
+    if (this.#probed.size > MAX_PROBED) this.#probed.delete(this.#probed.keys().next().value!);
     return work;
   }
 
@@ -231,34 +248,75 @@ export class NodeMediaWorker implements MediaWorker {
     attachments: AttachmentService,
     row: AttachmentRow,
     targetFormat: "mp3" | "wav",
-  ): Promise<{ bytes: Uint8Array<ArrayBuffer>; mediaType: "audio/mpeg" | "audio/wav" }> {
+  ): Promise<TranscodedAudio> {
     const cacheKey = `${row.object_id}:${targetFormat}`;
     const existing = this.#transcoded.get(cacheKey);
-    if (existing) return existing;
-    const work = (async () => {
-      const inputPath = await this.#spoolAttachment(attachments, row);
-      return this.#withTempDir(async (workDir) => {
-        const outPath = join(workDir, `audio.${targetFormat}`);
-        await runBinary(this.#ffmpegBin, buildTranscodeArgs(inputPath, targetFormat, outPath), EXTRACT_TIMEOUT_MS);
-        const raw = await readFile(outPath);
-        const bytes = new Uint8Array(raw.byteLength);
-        bytes.set(raw);
-        return {
-          bytes,
-          mediaType: targetFormat === "wav" ? ("audio/wav" as const) : ("audio/mpeg" as const),
-        };
-      });
-    })().catch((error) => {
+    if (existing) {
+      // Now the most recently used.
       this.#transcoded.delete(cacheKey);
+      this.#transcoded.set(cacheKey, existing);
+      return existing.work;
+    }
+    const entry = { work: this.#transcode(attachments, row, targetFormat), bytes: 0 };
+    this.#transcoded.set(cacheKey, entry);
+    try {
+      const audio = await entry.work;
+      // Dropped meanwhile (its file was deleted): not counted.
+      if (this.#transcoded.get(cacheKey) === entry) {
+        entry.bytes = audio.bytes.byteLength;
+        this.#transcodedBytes += entry.bytes;
+        for (const key of [...this.#transcoded.keys()]) {
+          if (this.#transcodedBytes <= MAX_TRANSCODED_BYTES) break;
+          if (this.#transcoded.get(key)!.bytes > 0) this.#dropTranscoded(key);
+        }
+      }
+      return audio;
+    } catch (error) {
+      if (this.#transcoded.get(cacheKey) === entry) this.#transcoded.delete(cacheKey);
       throw error;
+    }
+  }
+
+  #dropTranscoded(key: string): void {
+    this.#transcodedBytes -= this.#transcoded.get(key)?.bytes ?? 0;
+    this.#transcoded.delete(key);
+  }
+
+  async #transcode(
+    attachments: AttachmentService,
+    row: AttachmentRow,
+    targetFormat: "mp3" | "wav",
+  ): Promise<TranscodedAudio> {
+    const inputPath = await this.#spoolAttachment(attachments, row);
+    return this.#withTempDir(async (workDir) => {
+      const outPath = join(workDir, `audio.${targetFormat}`);
+      await runBinary(this.#ffmpegBin, buildTranscodeArgs(inputPath, targetFormat, outPath), EXTRACT_TIMEOUT_MS);
+      const raw = await readFile(outPath);
+      const bytes = new Uint8Array(raw.byteLength);
+      bytes.set(raw);
+      return {
+        bytes,
+        mediaType: targetFormat === "wav" ? ("audio/wav" as const) : ("audio/mpeg" as const),
+      };
     });
-    this.#transcoded.set(cacheKey, work);
-    return work;
+  }
+
+  async forget(objectId: string): Promise<void> {
+    this.#probed.delete(objectId);
+    for (const format of ["mp3", "wav"]) this.#dropTranscoded(`${objectId}:${format}`);
+    const key = safeKey(objectId);
+    await this.#inflightSpool.get(key)?.catch(() => undefined);
+    const entry = this.#spool.get(key);
+    if (!entry) return;
+    this.#spool.delete(key);
+    this.#spoolBytes = Math.max(0, this.#spoolBytes - entry.bytes);
+    await rm(entry.path, { force: true });
   }
 
   async dispose(): Promise<void> {
     this.#spool.clear();
     this.#transcoded.clear();
+    this.#transcodedBytes = 0;
     this.#probed.clear();
     this.#spoolBytes = 0;
     await rm(this.#spoolDir, { recursive: true, force: true }).catch(() => {});

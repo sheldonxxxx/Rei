@@ -199,7 +199,7 @@ function assertTransport(url: URL, name: string): void {
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const private_ =
     host === "localhost" ||
-    !host.includes(".") || // a compose or k8s service name: nothing outside the network can resolve it
+    (!host.includes(".") && !host.includes(":")) || // a compose or k8s service name: only its network can resolve it
     host.endsWith(".local") ||
     host.endsWith(".internal") ||
     host.endsWith(".svc") ||
@@ -208,7 +208,7 @@ function assertTransport(url: URL, name: string): void {
     /^10\./.test(host) ||
     /^192\.168\./.test(host) ||
     /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-    /^f[cd]/i.test(host);
+    /^f[cd][0-9a-f]{2}:/i.test(host); // IPv6 unique local addresses, not names that start with these letters
   if (!private_)
     throw new Error(
       `${name} is cleartext to a host outside this machine's own networks (${url.href}); use https:// or a private service name.`,

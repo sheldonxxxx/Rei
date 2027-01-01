@@ -166,6 +166,19 @@ describe("config", () => {
       /faux/,
     );
   });
+  it("takes cleartext addresses only inside the stack or a private network", () => {
+    const at = (endpoint: string) =>
+      readConfig({
+        ...base,
+        REI_GARAGE_ENDPOINT: endpoint,
+        REI_MODEL_MODE: "gateway",
+        GATEWAY_URL: "http://gateway:8780",
+      });
+    for (const ok of ["http://garage:3900", "http://10.0.0.5:3900", "http://[fd12:3456::1]:3900", "http://[::1]:3900"])
+      expect(() => at(ok)).not.toThrow(/cleartext/);
+    for (const bad of ["http://fdb.example.com", "http://fcdn.example.com", "http://[2001:db8::1]:3900"])
+      expect(() => at(bad)).toThrow(/cleartext/);
+  });
   it("needs host and keys for ssh, with port 2222 by default, and rejects other values", () => {
     expect(() => readConfig({ ...base, REI_EXEC: "ssh" })).toThrow(/REI_EXEC_HOST/);
     expect(() => readConfig({ ...base, REI_EXEC: "ssh", REI_EXEC_HOST: "exec" })).toThrow(/REI_EXEC_KEYS/);

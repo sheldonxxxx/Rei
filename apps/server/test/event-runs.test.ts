@@ -17,9 +17,9 @@ const plane = () => server!.host.plane;
 const T = () => plane().triggers;
 const agent = () => plane().store.agents.defaultAgentId()!;
 let n = 0;
-const make = (over: Partial<TriggerFields> = {}): Trigger =>
+const make = (over: Partial<TriggerFields> = {}, agentId = agent()): Trigger =>
   T().store.create({
-    agentId: agent(),
+    agentId,
     createdBySessionId: null,
     fields: {
       name: `Watcher ${++n}`,
@@ -157,6 +157,21 @@ describe("event runs", () => {
     await send({ body: eventBody("items.new", "gone") });
     T().store.remove(t.id);
     expect(plane().store.db.get("SELECT 1 AS x FROM trigger_run_events")).toBeUndefined();
+  });
+
+  it("deleting the agent removes its triggers' run events", async () => {
+    const { send } = await start();
+    const other: string = (
+      await server!.client.call("POST", "/api/agents", { body: { name: "Other", avatar: "bot:cat" } })
+    ).body.agent.id;
+    make();
+    make({}, other);
+    await send({ body: eventBody("items.new", "gone") });
+    await T().runner.idle();
+    const count = () => plane().store.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM trigger_run_events")!.n;
+    expect(count()).toBe(2);
+    expect((await server!.client.call("DELETE", `/api/agents/${other}`)).status).toBe(200);
+    expect(count()).toBe(1);
   });
 });
 

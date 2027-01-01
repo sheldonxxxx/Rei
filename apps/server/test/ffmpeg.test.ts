@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -251,6 +251,19 @@ describe("NodeMediaWorker with real ffmpeg", () => {
     expect(mp3a.mediaType).toBe("audio/mpeg");
     expect(mp3a.bytes).toEqual(mp3b.bytes);
     expect(existsSync(join(mediaSpoolDir, videoRow.object_id))).toBe(false);
+
+    // A deleted file leaves nothing behind, in the folder or in memory.
+    expect(existsSync(join(mediaSpoolDir, flacRow.object_id))).toBe(true);
+    await worker.forget(flacRow.object_id);
+    expect(existsSync(join(mediaSpoolDir, flacRow.object_id))).toBe(false);
+    expect(await worker.transcodeAudioAttachment(attachments, flacRow, "mp3")).not.toBe(mp3a);
+
+    // What a process that crashed left in the folder goes before the next one uses it.
+    writeFileSync(join(mediaSpoolDir, "left-over"), "x");
+    const next = new NodeMediaWorker({ spoolDir: mediaSpoolDir });
+    await next.probeAttachment(attachments, flacRow);
+    expect(existsSync(join(mediaSpoolDir, "left-over"))).toBe(false);
+    await next.dispose();
 
     await worker.dispose();
     expect(existsSync(mediaSpoolDir)).toBe(false);

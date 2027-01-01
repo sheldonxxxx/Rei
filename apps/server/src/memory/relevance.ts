@@ -18,6 +18,9 @@ const COMMON = new Set(
   ).split(/\s+/),
 );
 
+/** Common in questions, and yet things people look for by name: a month, a project called Search. */
+const ALSO_TOPICS = new Set("may will said say tell know remember recall saved history find search".split(" "));
+
 function normalise(text: string): string {
   return text
     .normalize("NFKD")
@@ -47,8 +50,13 @@ export function relevantHits(
   semanticAvailable = false,
 ): RelevantHit[] {
   const q = normalise(query);
-  const terms = queryTerms(q).filter((t) => !COMMON.has(t));
-  if (!terms.length) return [];
+  const all = queryTerms(q);
+  if (!all.length) return [];
+  const telling = all.filter((t) => !COMMON.has(t));
+  // "May", "who" or "search history" is a search for those very words, so each has to be there. "What is my" is not one.
+  const literal = telling.length === 0;
+  if (literal && all.length > 1 && !all.some((t) => ALSO_TOPICS.has(t))) return [];
+  const terms = literal ? all : telling;
   const anchors = identifiers(q);
   const accepted: RelevantHit[] = [];
   let leads = 0;
@@ -65,6 +73,10 @@ export function relevantHits(
       continue;
     }
     const matched = terms.filter((term) => words.has(term)).length;
+    if (literal) {
+      if (matched === terms.length) accepted.push({ ...hit, relevance: "match" });
+      continue;
+    }
     const coverage = matched / terms.length;
     const cosine = hit.cosine ?? 0;
     let relevance: SearchRelevance | undefined;

@@ -279,7 +279,10 @@ export class BackupService {
     return sealed ? await this.#d.secrets!.open(sealed, AAD) : undefined;
   }
 
-  /** A new password for a repository to be created, kept sealed until it is confirmed; returned this once. */
+  /**
+   * The password for a repository to be created, kept sealed until it is confirmed. Asked again before then (a second
+   * tab, the Mac app), it is the same one: whichever copy the owner saved is the one the repository gets.
+   */
   async generatePassword(): Promise<string> {
     this.#needAvailable();
     if (this.#repository() === "ready")
@@ -288,6 +291,8 @@ export class BackupService {
         "repository_exists",
         "A repository is already set up. Forget it first to create another.",
       );
+    const pending = await this.#storedPassword(META.pending).catch(() => undefined);
+    if (pending) return pending;
     const password = `${randomBase32(8)}-${randomBase32(8)}-${randomBase32(8)}-${randomBase32(8)}`.toLowerCase();
     this.#d.store.metaSet(META.pending, await this.#d.secrets!.seal(password, AAD));
     return password;

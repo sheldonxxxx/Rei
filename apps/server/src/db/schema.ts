@@ -1611,6 +1611,11 @@ function addSpaceRevisionFallback(db: Db): void {
   if (!columns.has("fallback_text")) db.exec("ALTER TABLE space_revisions ADD COLUMN fallback_text TEXT");
 }
 
+/** Every minute Rei looks for stored files no message or Library entry uses; without this it read every file's row for each. */
+function addAttachmentObjectIndex(db: Db): void {
+  db.exec("CREATE INDEX IF NOT EXISTS attachments_object ON attachments (object_id)");
+}
+
 export const MIGRATIONS: readonly Migration[] = [
   { id: 1, name: "additive steps of releases 0.2.0 to 0.3.1 at version 20", up: applyVersion20Steps },
   { id: 2, name: "worker delegation cannot be turned off", up: retireDelegationOff },
@@ -1620,6 +1625,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { id: 6, name: "device location requests", up: addLocationRequests },
   { id: 7, name: "linked device owning a takeover", up: addTakeoverDeviceId },
   { id: 8, name: "the written summary of a Canvas revision", up: addSpaceRevisionFallback },
+  { id: 9, name: "index to find what uses a stored file", up: addAttachmentObjectIndex },
 ];
 
 /**

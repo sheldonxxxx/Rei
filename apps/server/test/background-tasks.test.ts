@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { until } from "./helpers/client.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
 import { chat, say, settled } from "./helpers/sessions.ts";
@@ -40,6 +40,29 @@ it("acknowledges each subscriber with its durable enqueue transaction and dedupl
   background.tick();
   expect(store.db.all("SELECT * FROM lifecycle_outbox")).toHaveLength(1);
   expect(store.db.all("SELECT * FROM background_jobs")).toHaveLength(1);
+});
+
+it("looks only at new events once the earlier ones are delivered, and misses none", async () => {
+  server = await startSignedIn();
+  const { store, background } = server.host.plane;
+  const got: string[] = [];
+  background.subscribe("probe", (event) => void got.push(event.run_id!));
+  const id = await chat(server);
+  await say(server, id, "First");
+  await settled(server, id);
+  background.tick();
+  background.tick();
+  const [{ seq }] = store.db.all<{ seq: number }>("SELECT MAX(seq) AS seq FROM lifecycle_outbox") as [{ seq: number }];
+  const asked = vi.spyOn(store.db, "all");
+  background.tick();
+  const from = asked.mock.calls.filter(([sql]) => sql.includes("lifecycle_outbox")).map(([, after]) => after);
+  asked.mockRestore();
+  expect(from.length).toBeGreaterThan(0);
+  expect(new Set(from)).toEqual(new Set([seq]));
+  await say(server, id, "Second");
+  await settled(server, id, 2);
+  background.tick();
+  expect(got).toEqual(store.runs.forSession(id).map((run) => run.id));
 });
 
 it("keeps queue pressure durable and serializes jobs within a source session", async () => {

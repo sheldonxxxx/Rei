@@ -99,8 +99,9 @@ it("counts a task's own failures apart from outages", async () => {
 /** What a review sends the model. */
 interface ReviewInput {
   laterReviewed?: boolean;
-  memory: { id: string; protected: boolean }[];
-  sources: { sourceMessageId: string; text: string }[];
+  memory: { id: string; text: string; protected: boolean }[];
+  corrections?: { was: string; now: string | null }[];
+  sources: { sourceMessageId: string; text: string; corrected?: boolean }[];
 }
 
 /** One streamed answer that calls `name` with `args`. */
@@ -274,4 +275,54 @@ it("skips background memory review for Strict chats that read external content",
   expect(jobs(server)[0]).toMatchObject({ status: "no_changes", attempt: 1 });
   expect(JSON.parse(jobs(server)[0]!.result!)).toMatchObject({ skipped: "requires_approval" });
   expect(store.db.all("SELECT id FROM memory_changes")).toEqual([]);
+});
+
+it("tells a review what the user changed by hand since, and has nothing to ask when that came after everything", async () => {
+  gateway = await startFakeGateway({ bearer: STANDIN, behavior: () => ({ kind: "text", text: "Understood." }) });
+  const requests: ReviewInput[] = [];
+  const fetchImpl: typeof fetch = async (url, init) => {
+    const raw = typeof init?.body === "string" ? init.body : "";
+    if (!raw.includes('"finish_review"')) return fetch(url, init);
+    const body = JSON.parse(raw);
+    const text = body.input
+      .flatMap((m: { content?: { text?: string }[] }) => (Array.isArray(m.content) ? m.content : []))
+      .find((c: { text?: string }) => c.text?.startsWith('{"purpose":"memory.review"')).text;
+    requests.push(JSON.parse(text) as ReviewInput);
+    return toolCall(body.model, "finish_review", { outcome: "no_changes" });
+  };
+  server = await startSignedIn({ gatewayUrl: gateway.url, fetchImpl });
+  const { memory, store } = server.host.plane;
+  await server.client.call("PUT", "/api/settings/memory-extraction", { body: { enabled: true, everyNTurns: 2 } });
+  const by = { by: "user" as const, sessionId: null };
+  const line = memory.lines.add({ doc: "profile", text: "Lives in Porto." }, by).line;
+  const other = store.createAgent({ name: "Other", avatar: "O", instructions: "" }).agent.id;
+  memory.lines.add({ doc: "agent", agentId: other, text: "Private to the other agent." }, by);
+  const id = await chat(server);
+  await say(server, id, "Porto is great.");
+  await settled(server, id, 1);
+  memory.lines.replace(line.id, "Lives in Faro.", by);
+  // Added by hand too, which corrects nothing that was said.
+  memory.lines.add({ doc: "profile", text: "Has a cat." }, by);
+  await say(server, id, "I like surfing.");
+  await settled(server, id, 2);
+  await work(server);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]!.corrections).toEqual([{ was: "Lives in Porto.", now: "Lives in Faro." }]);
+  expect(requests[0]!.sources.map((s) => [s.text, s.corrected])).toEqual([
+    ["Porto is great.", true],
+    ["I like surfing.", undefined],
+  ]);
+  expect(requests[0]!.memory.map((m) => m.text)).toEqual(["Lives in Faro.", "Has a cat."]);
+
+  await say(server, id, "Faro is great.");
+  await settled(server, id, 3);
+  await server.client.call("PUT", "/api/settings/memory-extraction", { body: { everyNTurns: 100 } });
+  await say(server, id, "So is the beach.");
+  await settled(server, id, 4);
+  memory.lines.remove(line.id, by);
+  await server.client.call("PUT", "/api/settings/memory-extraction", { body: { everyNTurns: 2 } });
+  await work(server);
+  expect(requests).toHaveLength(1);
+  expect(jobs(server).map((job) => job.status)).toEqual(["no_changes", "no_changes"]);
+  expect(JSON.parse(jobs(server)[1]!.result!)).toMatchObject({ skipped: "corrected" });
 });

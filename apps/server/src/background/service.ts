@@ -88,6 +88,8 @@ export class BackgroundTaskService {
   readonly #log: Logger | undefined;
   /** Events a subscriber threw on, by subscriber and event, until one works or is set aside. */
   readonly #failing = new Map<string, { tries: number; until: number }>();
+  /** By subscriber: every event up to this `seq` has been delivered to it. */
+  readonly #delivered = new Map<string, number>();
   constructor(store: AppStore, log?: Logger) {
     this.store = store;
     this.#log = log;
@@ -166,9 +168,16 @@ export class BackgroundTaskService {
       // Events of one chat are taken in order: while one waits for its next try, the later ones of that chat wait too.
       const waiting = new Set<string>();
       const events = db.all<LifecycleEvent>(
-        "SELECT e.* FROM lifecycle_outbox e WHERE NOT EXISTS(SELECT 1 FROM lifecycle_deliveries d WHERE d.event_id=e.id AND d.handler=?) ORDER BY e.created_at,e.rowid LIMIT 100",
+        "SELECT e.* FROM lifecycle_outbox e WHERE e.seq>? AND NOT EXISTS(SELECT 1 FROM lifecycle_deliveries d WHERE d.event_id=e.id AND d.handler=?) ORDER BY e.created_at,e.seq LIMIT 100",
+        this.#delivered.get(handler) ?? 0,
         handler,
       );
+      // Nothing waits: later ticks look only at events that come after these, not at every reply there ever was.
+      if (events.length === 0)
+        this.#delivered.set(
+          handler,
+          db.get<{ n: number }>("SELECT COALESCE(MAX(seq),0) AS n FROM lifecycle_outbox")!.n,
+        );
       for (const event of events) {
         if (waiting.has(event.session_id)) continue;
         const key = `${handler} ${event.id}`;

@@ -99,6 +99,8 @@ export interface MediaWorker {
     row: AttachmentRow,
     targetFormat: "mp3" | "wav",
   ): Promise<{ bytes: Uint8Array<ArrayBuffer>; mediaType: "audio/mpeg" | "audio/wav" }>;
+  /** The file was deleted: what was kept of it for reading it again goes too. */
+  forget?(objectId: string): Promise<void>;
   dispose?(): Promise<void> | void;
 }
 

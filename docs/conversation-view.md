@@ -113,7 +113,6 @@ The chat shows:
 ## Records derived from transcripts
 
 - **`attachment_refs`** (attachment, session, run) records which chats use an uploaded file. It is written at admission and when a reply publishes files, copied on fork, and removed on purge. Attachment and Library liveness checks read it.
-- **`memory_review_turns`** stores each counted turn's session, text and time when the turn is counted. A background review needs no transcript read. Turns that ended while the maintainer was stopped are counted by settlement replay when their tree is next opened.
 - **`history_entries`** is keyed by item ID (`u:`/`a:`) and rebuilt from settlements.
 - **`trigger_runs`** keeps its own `last_*` summary columns.
 - **The home chat's context window** finds where its own inputs begin among the model messages by the ledger's `inputDigest`.
