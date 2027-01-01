@@ -392,6 +392,18 @@ describe("Knowledge tools", () => {
     expect(/These links name a section[^"]*/.exec(created)![0]).not.toContain("#setup");
   });
 
+  it("edits title and text given as fields, and saves nothing when they come with ops", async () => {
+    await start();
+    const page = k().create({ parentId: null, title: "Draft", body: "One" }, USER);
+    const id = await chat(server!);
+    const edit = { action: "edit", pageId: page.id, baseRevision: 1 };
+    await talk(id, tool("knowledge_write", { ...edit, title: "Final", ops: [{ op: "append", text: "Two" }] }));
+    expect(lastPayload(id)).toContain("Nothing was saved");
+    expect(k().page(page.id)).toMatchObject({ title: "Draft", body: "One", revision: 1 });
+    await talk(id, tool("knowledge_write", { ...edit, title: "Final", body: "Two" }));
+    expect(k().page(page.id)).toMatchObject({ title: "Final", body: "Two" });
+  });
+
   it("returns a stale edit as a conflict with the section's current text, and requires an explicit parent", async () => {
     await start();
     const page = k().create({ parentId: null, title: "Shared", body: "## Status\nGreen" }, USER);
@@ -717,6 +729,30 @@ describe("Knowledge HTTP", () => {
 });
 
 describe("Knowledge frontmatter and tags", () => {
+  it("saves and imports again a page with a joined emoji in its title, and names a control character as the reason", async () => {
+    await start();
+    const c = server!.client;
+    const title = "👩‍💻 Dev notes";
+    const made = await c.post("/api/knowledge/pages", { title, description: "For the 👨‍👩‍👧 trip" });
+    const path = `/api/knowledge/pages/${made.body.page.id}`;
+    const source = await (await c.raw("GET", `${path}/markdown`)).text();
+    const saved = await c.call("PUT", path, { body: { baseRevision: 1, sourceMarkdown: `${source}More` } });
+    expect(saved.status).toBe(200);
+    expect(saved.body.page).toMatchObject({ title, description: "For the 👨‍👩‍👧 trip" });
+    const bad = await c.post("/api/knowledge/pages", { sourceMarkdown: '---\ntitle: "a\\u0007b"\n---\n' });
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).toContain("without control characters");
+    expect((await c.post("/api/knowledge/pages", { title: "a\u0007b" })).status).toBe(400);
+  });
+
+  it("exports a page whose long title has an emoji where the filename is cut", async () => {
+    await start();
+    const made = await server!.client.post("/api/knowledge/pages", { title: `${"a".repeat(79)}😀 and more` });
+    const res = await server!.client.raw("GET", `/api/knowledge/pages/${made.body.page.id}/markdown`);
+    expect(res.status).toBe(200);
+    expect(decodeURIComponent(res.headers.get("content-disposition")!)).toContain(`${"a".repeat(79)}😀.md`);
+  });
+
   it("round-trips source, validates atomically, and snapshots/restores normalized tags with the body", async () => {
     await start();
     const c = server!.client;

@@ -91,8 +91,8 @@ describe("footnote definitions", () => {
 
   it("keeps a definition in the section it was written in, for reading and search", () => {
     const [top, findings, next] = sections(body);
-    expect(ownText(body, top!)).toContain("[^a]: Intro source.");
-    expect(ownText(body, top!)).not.toContain("Findings source");
+    expect(ownText(body.split("\n"), top!)).toContain("[^a]: Intro source.");
+    expect(ownText(body.split("\n"), top!)).not.toContain("Findings source");
     expect(sectionText(body, findings!)).toContain("[^b]: Findings source");
     expect(sectionText(body, findings!)).toContain("continued on a second line");
     expect(sectionText(body, next!)).not.toContain("[^");
@@ -117,6 +117,28 @@ describe("linear heading and table-separator parsing", () => {
   });
 });
 
+describe("a page with thousands of headings", () => {
+  it("is cut into sections in time that grows with its length", () => {
+    const entry = (n: number) => `${"#".repeat(1 + (n % 3))} Day ${n}\nDid ${n}.`;
+    const body = Array.from({ length: 10_000 }, (_, n) => entry(n)).join("\n");
+    const start = performance.now();
+    expect(chunks(body)).toHaveLength(10_000);
+    expect(outline(body)).toHaveLength(10_000);
+    expect(performance.now() - start).toBeLessThan(2_000);
+    const all = sections(body);
+    // "# Day 0" holds the two below it, "### Day 2" only itself, and the last one reaches the end.
+    expect(sectionText(body, all[1]!)).toBe([0, 1, 2].map(entry).join("\n"));
+    expect(sectionText(body, all[3]!)).toBe(entry(2));
+    expect(all.at(-1)!.end).toBe(20_000);
+  });
+
+  it("looks through a long gap in a footnote once", () => {
+    const start = performance.now();
+    expect(sections(`[^a]: Note${"\n".repeat(50_000)}    more\n\n# End`).map((s) => s.heading)).toEqual(["", "End"]);
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
+});
+
 describe("underlined headings", () => {
   const body = ["Intro", "", "Plan", "====", "Goals", "", "Two", "lines", "---", "Detail", "", "## Plan", "x"].join(
     "\n",
@@ -131,7 +153,7 @@ describe("underlined headings", () => {
       [2, "Plan", "plan-1", 11, 12],
     ]);
     expect(all[1]!.end).toBe(body.split("\n").length);
-    expect(ownText(body, all[0]!)).toBe("Intro\n");
+    expect(ownText(body.split("\n"), all[0]!)).toBe("Intro\n");
     expect(findSection(body, "Two lines").index).toBe(2);
     expect(findSection(body, "#plan-1").index).toBe(3);
   });

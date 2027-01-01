@@ -120,11 +120,15 @@ export function knowledgeRoutes(app: Hono, deps: AppDeps, contract: ContractOpti
     const k = knowledge();
     const detail = k.detail(param(c, "id"));
     const slug = (title: string) =>
-      title
-        .replace(/[\\/:*?"<>|]+/g, " ")
-        .trim()
-        .replace(/\s+/g, "-")
-        .slice(0, 80) || "page";
+      [
+        ...title
+          .toWellFormed()
+          .replace(/[\\/:*?"<>|]+/g, " ")
+          .trim()
+          .replace(/\s+/g, "-"),
+      ]
+        .slice(0, 80)
+        .join("") || "page";
     const out = serializeKnowledgeSource(detail.page, detail.body);
     return new Response(out, {
       headers: {

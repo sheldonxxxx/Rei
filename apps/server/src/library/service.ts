@@ -9,10 +9,11 @@ import type {
   LibraryVersion,
   TaintLabel,
 } from "@rei/protocol";
-import { filePreview, MESSAGE_MAX_ATTACHMENT_BYTES, MESSAGE_MAX_ATTACHMENTS } from "@rei/protocol";
+import { fileExtension, filePreview, MESSAGE_MAX_ATTACHMENT_BYTES, MESSAGE_MAX_ATTACHMENTS } from "@rei/protocol";
 import { OFFICE_PREVIEW_MAX_BYTES, officePreview, officePreviewTooLarge } from "../attachments/office-preview.ts";
 import type { AttachmentRow, AttachmentService, UploadStream } from "../attachments/service.ts";
 import type { AppStore } from "../store/store.ts";
+import { fromBase64Url, toBase64Url } from "../util/encoding.ts";
 import { badRequest, HttpError, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
 
@@ -58,6 +59,35 @@ export const cleanName = (value: unknown) => {
   if (typeof value !== "string" || !value.trim() || value.length > 240 || /[\x00-\x1f\x7f]/.test(value))
     throw badRequest("bad_name", "Use a name of 1 to 240 characters without control characters.");
   return value.trim();
+};
+/** The orders of the list. `key` and `id` place a file in one, whatever happens to the files around it. */
+const ORDERS = {
+  name: {
+    key: "name COLLATE NOCASE",
+    after: ">",
+    by: "name COLLATE NOCASE, id",
+    at: (row: Row): string | number => row.name,
+  },
+  oldest: { key: "updated_at", after: ">", by: "updated_at, id", at: (row: Row): string | number => row.updated_at },
+  newest: {
+    key: "updated_at",
+    after: "<",
+    by: "updated_at DESC, id DESC",
+    at: (row: Row): string | number => row.updated_at,
+  },
+};
+/** The last file of a page, by its place in the order: the next page goes on from there even when that file is gone. */
+const cursorOf = (at: string | number, id: string): string =>
+  toBase64Url(new TextEncoder().encode(JSON.stringify([at, id])));
+const readCursor = (cursor: string): { at: string | number; id: string } => {
+  try {
+    const value: unknown = JSON.parse(new TextDecoder().decode(fromBase64Url(cursor)));
+    if (Array.isArray(value) && ["string", "number"].includes(typeof value[0]) && typeof value[1] === "string")
+      return { at: value[0], id: value[1] };
+  } catch {
+    // Not one of ours.
+  }
+  throw badRequest("bad_cursor", "That page of the list is no longer available. Load the list again.");
 };
 export class LibraryService {
   readonly store: AppStore;
@@ -152,9 +182,15 @@ export class LibraryService {
       where.push("origin = ?");
       values.push(query.origin);
     }
+    const order = ORDERS[query.sort === "name" || query.sort === "oldest" ? query.sort : "newest"];
+    if (query.cursor) {
+      const after = readCursor(query.cursor);
+      where.push(`(${order.key}, id) ${order.after} (?, ?)`);
+      values.push(after.at, after.id);
+    }
     // Type filtering precedes pagination so pages cannot be spuriously empty.
     const sorted = this.db.all<Row>(
-      `SELECT * FROM library_files WHERE ${where.join(" AND ")} ORDER BY ${query.sort === "name" ? "name COLLATE NOCASE, id" : query.sort === "oldest" ? "updated_at, id" : "updated_at DESC, id DESC"}`,
+      `SELECT * FROM library_files WHERE ${where.join(" AND ")} ORDER BY ${order.by}`,
       ...values,
     );
     const filtered = query.type
@@ -164,12 +200,11 @@ export class LibraryService {
           return query.type === "office" ? kind === "office" : kind === query.type;
         })
       : sorted;
-    const start = query.cursor ? Math.max(0, filtered.findIndex((r) => r.id === query.cursor) + 1) : 0;
-    const page = filtered.slice(start, start + limit);
+    const page = filtered.slice(0, limit);
     return {
       files: page.map((r) => this.file(r)),
       folders: this.folders(),
-      nextCursor: start + page.length < filtered.length ? page.at(-1)!.id : null,
+      nextCursor: page.length < filtered.length ? cursorOf(order.at(page.at(-1)!), page.at(-1)!.id) : null,
     };
   }
   folders(): LibraryFolder[] {
@@ -224,7 +259,8 @@ export class LibraryService {
       patch.favorite === undefined ? row.favorite : patch.favorite ? 1 : 0,
       patch.folderId === undefined ? row.folder_id : this.folder(patch.folderId),
       patch.trashed === undefined ? row.trashed_at : patch.trashed ? (row.trashed_at ?? this.store.clock.now()) : null,
-      this.store.clock.now(),
+      // A star or another folder does not change the file, so it keeps its date and its place in the list.
+      patch.name === undefined && patch.trashed === undefined ? row.updated_at : this.store.clock.now(),
       id,
     );
     return this.file(this.row(id));
@@ -308,6 +344,21 @@ export class LibraryService {
     const row = this.db.get<VersionRow>("SELECT * FROM library_versions WHERE publish_key = ?", key);
     return row ? this.resolve({ fileId: row.file_id, versionId: row.id }, false) : undefined;
   }
+  /**
+   * The current version goes by the file's name in the Library, which a rename changes. Its type stays the version's own
+   * ("Report.docx" with a PDF as its newest version is "Report.pdf"), unless the rename gave the file another one.
+   */
+  #currentName(file: Row, recorded: string): string {
+    const type = fileExtension(recorded);
+    const named = fileExtension(file.name);
+    if (!type || named === type) return file.name;
+    const first = this.db.get<{ name: string }>(
+      "SELECT a.name FROM library_versions v JOIN attachments a ON a.id = v.attachment_id WHERE v.file_id = ? ORDER BY v.number LIMIT 1",
+      file.id,
+    );
+    if (named && named !== fileExtension(first?.name ?? "")) return file.name;
+    return `${named ? file.name.slice(0, -named.length - 1) : file.name}.${type}`;
+  }
   resolve(ref: FileReference, active = true): Attachment {
     const file = this.row(ref.fileId, !active);
     const v = this.db.get<VersionRow>(
@@ -319,7 +370,7 @@ export class LibraryService {
     const a = this.attachments.row(v.attachment_id)!;
     return {
       id: a.id,
-      name: a.name,
+      name: v.id === file.current_version ? this.#currentName(file, a.name) : a.name,
       size: a.size,
       mediaType: a.media_type,
       fileId: file.id,

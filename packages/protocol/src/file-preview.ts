@@ -137,7 +137,8 @@ const MEDIA_TYPE_EXTENSIONS: Record<string, string> = {
   "application/wasm": "wasm",
 };
 
-function fileExtension(name: string): string {
+/** The extension of a filename in lower case, without its dot, or "". */
+export function fileExtension(name: string): string {
   const dot = name.lastIndexOf(".");
   if (dot <= 0 || dot >= name.length - 1) return "";
   const ext = name.slice(dot + 1);
@@ -157,7 +158,7 @@ export function downloadFilename(name: string, mediaType?: string, fallbackName?
   if (!ext) return trimmed;
   const stem = trimmed.replace(/\.+$/, "") || trimmed;
   const maxStem = Math.max(1, 240 - ext.length - 1);
-  return `${stem.slice(0, maxStem)}.${ext}`;
+  return `${stem.slice(0, maxStem).toWellFormed()}.${ext}`;
 }
 export const TEXT_PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
 

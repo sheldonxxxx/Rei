@@ -1,6 +1,7 @@
 import type { PluginDetail, PluginPackage } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { exportPluginZip, importPluginZip, validatePackage } from "../src/plugins/package.ts";
+import { importZip } from "../src/skills/zip.ts";
 import { approve, tool as directive, pending, setProfile, waitPending } from "./helpers/approvals.ts";
 import { FakeMcpGateway, tool } from "./helpers/fake-mcp.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
@@ -70,6 +71,18 @@ describe("plugin packages", () => {
   });
 });
 describe("plugin lifecycle", () => {
+  it("exports one of its skills as a zip that imports again", async () => {
+    const s = await start();
+    await create(s);
+    const skill = ((await s.client.get("/api/skills")).body.skills as { id: string; name: string }[]).find(
+      (x) => x.name === "research/notes",
+    )!;
+    const res = await s.client.raw("GET", `/api/skills/${skill.id}/export`);
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="notes.zip"');
+    const files = importZip(new Uint8Array(await res.arrayBuffer()));
+    expect(files.map((f) => f.path)).toEqual(["SKILL.md"]);
+  });
+
   it("creates versioned packages, rejects stale updates, restores content and preserves skill identity", async () => {
     const s = await start();
     const first = await create(s);

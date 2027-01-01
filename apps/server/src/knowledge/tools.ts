@@ -433,7 +433,7 @@ export function createKnowledgeWriteExtension(deps: KnowledgeToolsDeps): Extensi
       name: "knowledge_write",
       callers: MODEL_AND_SCRIPTS,
       description: [
-        'Use to keep lasting results (research, plans, decisions, how-tos, project state) and to update pages that have gone stale; search first so you edit instead of duplicating. action create: parentId (a page id, or "top"), title, description (one line), body (Markdown). action edit: pageId, ops (applied in order), baseRevision from your last read — append and set_task work without it, everything else needs it and fails with the current text if the page moved on. Tags: set_metadata with metadata.tags replaces all tags; add_tags/remove_tags with tags edits individual tags. Optional metadata on create. Alternatively sourceMarkdown supplies the complete YAML header (title, description, tags) and Markdown body without typed fields or ops. Full-source omissions clear description/tags. action move: pageId, parentId (or "top"). action archive: pageId (moves it and its children to Trash; the user can restore).',
+        'Use to keep lasting results (research, plans, decisions, how-tos, project state) and to update pages that have gone stale; search first so you edit instead of duplicating. action create: parentId (a page id, or "top"), title, description (one line), body (Markdown). action edit: pageId, ops (applied in order), baseRevision from your last read — append and set_task work without it, everything else needs it and fails with the current text if the page moved on. Instead of ops, title, description, body and metadata each replace that part (with baseRevision). Tags: set_metadata with metadata.tags replaces all tags; add_tags/remove_tags with tags edits individual tags. Optional metadata on create. Alternatively sourceMarkdown supplies the complete YAML header (title, description, tags) and Markdown body without typed fields or ops. Full-source omissions clear description/tags. action move: pageId, parentId (or "top"). action archive: pageId (moves it and its children to Trash; the user can restore).',
         "Markdown extras: tasks `- [ ] item` (optional @agent and 📅 2026-11-20), callouts `> [!NOTE]` (TIP, WARNING, IMPORTANT, CAUTION; `> [!NOTE]- Title` folds), page links `[text](page:<pageId>)` and section links `[text](page:<pageId>#<slug>)` (slugs are in knowledge_read's outline), Library files `[name](file:<fileId>)` (latest) or `file:<fileId>@<versionId>` (pinned) and images `![alt](file:<fileId>)`. To put a workspace file on a page, publish_files first and link the fileId it returns.",
       ].join(" "),
       parameters: obj({
@@ -545,8 +545,15 @@ export function createKnowledgeWriteExtension(deps: KnowledgeToolsDeps): Extensi
                   }
                 : w;
               const allowed = scope?.allowedPageIds;
-              if (args.sourceMarkdown !== undefined || args.metadata !== undefined) {
-                if (args.ops !== undefined) return fail("Use sourceMarkdown or metadata without ops.");
+              if (
+                [args.sourceMarkdown, args.metadata, args.title, args.description, args.body].some(
+                  (v) => v !== undefined,
+                )
+              ) {
+                if (args.ops?.length)
+                  return fail(
+                    "Nothing was saved: use either ops, or sourceMarkdown or the fields title, description, body and metadata. Ops can set the title and description too (set_title, set_description).",
+                  );
                 if (args.baseRevision === undefined) return fail("This edit needs baseRevision.");
                 const before = knowledge.live(editId).body;
                 const page = knowledge.replace(
@@ -566,7 +573,8 @@ export function createKnowledgeWriteExtension(deps: KnowledgeToolsDeps): Extensi
                 answer += linkReport(page.id, before, allowed);
                 break;
               }
-              if (!args.ops || args.ops.length === 0) return fail("edit needs ops, metadata or sourceMarkdown.");
+              if (!args.ops || args.ops.length === 0)
+                return fail("edit needs ops, sourceMarkdown or fields to change.");
               const before = knowledge.live(editId).body;
               const result = knowledge.edit(editId, args.ops as EditOp[], editWriter, args.baseRevision);
               const path = allowed ? knowledge.scopedPath(result.page.id, allowed) : knowledge.path(result.page.id);

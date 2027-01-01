@@ -36,10 +36,12 @@ export function skillRoutes(app: Hono, deps: AppDeps, contract: ContractOptions)
   mountRoute(app, exportSkillRoute, contract, (c, { query }) => {
     const found = skills().get(param(c, "id"), query.version);
     if (!found) throw notFound("That skill does not exist.");
-    const zip = exportZip(found.skill.name, found.files, deps.clock.now());
+    // A plugin's skill is called "plugin/skill"; the folder in the zip is the skill's own name.
+    const name = found.skill.name.split("/").at(-1)!;
+    const zip = exportZip(name, found.files, deps.clock.now());
     return c.body(zip as Uint8Array<ArrayBuffer>, 200, {
       "content-type": "application/zip",
-      "content-disposition": `attachment; filename="${found.skill.name}.zip"`,
+      "content-disposition": `attachment; filename="${name}.zip"`,
     });
   });
   mountRoute(app, skillRoute, contract, (c, { query }) => {

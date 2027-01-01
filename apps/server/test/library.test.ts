@@ -197,6 +197,71 @@ describe("persistent Library", () => {
     await s.client.raw("DELETE", `/api/library/folders/${folder.id}`);
     expect((await s.client.get(`/api/files/${file.id}`)).body.file.folderId).toBeNull();
   });
+  it("goes on after the last file shown, also when that file has left the list or changed", async () => {
+    const s = await startSignedIn();
+    server = s;
+    const files: LibraryFile[] = [];
+    for (let i = 0; i < 5; i++) {
+      files.push(await upload(s, `file ${i}.txt`, String(i)));
+      s.clock.advance(1_000);
+    }
+    const library = s.host.plane.adapter.attachments!.library!;
+    const page = (sort?: string, cursor?: string | null) =>
+      library.list({ limit: 2, ...(sort ? { sort } : {}), ...(cursor ? { cursor } : {}) });
+    const names = (body: { files: LibraryFile[] }) => body.files.map((f) => f.name);
+    const patch = (file: LibraryFile, body: Record<string, unknown>) =>
+      s.client.call("PATCH", `/api/files/${file.id}`, { body });
+    const newest = page();
+    expect(names(newest)).toEqual(["file 4.txt", "file 3.txt"]);
+    await patch(files[3]!, { trashed: true });
+    expect(names(page("newest", newest.nextCursor))).toEqual(["file 2.txt", "file 1.txt"]);
+    const byName = page("name");
+    expect(names(byName)).toEqual(["file 0.txt", "file 1.txt"]);
+    await patch(files[1]!, { name: "Zebra.txt" });
+    const next = page("name", byName.nextCursor);
+    expect(names(next)).toEqual(["file 2.txt", "file 4.txt"]);
+    expect(names(page("name", next.nextCursor))).toEqual(["Zebra.txt"]);
+    // A star is not a change of the file: it keeps its date and place.
+    const before = (await s.client.get(`/api/files/${files[0]!.id}`)).body.file.updatedAt;
+    expect((await patch(files[0]!, { favorite: true })).body.file.updatedAt).toBe(before);
+    expect((await s.client.get("/api/files?cursor=nonsense")).status).toBe(400);
+  });
+  it("downloads and attaches a renamed file under its new name, and keeps the names of older versions", async () => {
+    const s = await startSignedIn();
+    server = s;
+    const file = await upload(s, "IMG_1234.txt", "first");
+    const named = async (path: string) =>
+      decodeURIComponent(
+        /filename\*=UTF-8''(.*)$/.exec((await s.client.raw("GET", path)).headers.get("content-disposition")!)![1]!,
+      );
+    const rename = (name: string) => s.client.call("PATCH", `/api/files/${file.id}`, { body: { name } });
+    await rename("Passport.txt");
+    expect(await named(url(file))).toBe("Passport.txt");
+    await rename("Passport");
+    expect(await named(url(file))).toBe("Passport.txt");
+    await rename("Passport.md");
+    expect(await named(url(file))).toBe("Passport.md");
+    await rename("Passport.txt");
+    const id = await chat(s);
+    const ref = { fileId: file.id, versionId: file.current.versionId };
+    expect(s.host.plane.adapter.attachments!.library!.select(id, [ref])[0]!.name).toBe("Passport.txt");
+    // A newer version of another type is served as that type; the older one keeps the name it came with.
+    const newer = await upload(
+      s,
+      "scan.pdf",
+      "%PDF-1.4",
+      `/api/files/${file.id}/versions?baseVersionId=${file.current.versionId}`,
+      "application/pdf",
+    );
+    expect(await named(url(newer))).toBe("Passport.pdf");
+    expect(await named(url(file))).toBe("IMG_1234.txt");
+  });
+  it("downloads a file whose name was cut in the middle of an emoji", async () => {
+    const s = await startSignedIn();
+    server = s;
+    const file = await upload(s, `${"a".repeat(239)}😀.txt`);
+    expect((await s.client.raw("GET", url(file))).status).toBe(200);
+  });
   it("restores Trash, retains chat-pinned bytes after purge and eventually collects them", async () => {
     const s = (server = await startSignedIn()),
       file = await upload(s),

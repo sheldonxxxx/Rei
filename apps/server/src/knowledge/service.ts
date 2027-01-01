@@ -17,6 +17,7 @@ import { findSlug } from "@rei/protocol";
 import {
   type KnowledgeMetadata,
   KnowledgeMetadataError,
+  LINE_CONTROLS,
   normalizeMetadata,
   normalizeTags,
   parseKnowledgeSource,
@@ -641,11 +642,13 @@ export class KnowledgeService {
   #checkTitle(title: string): string {
     const t = oneLine(title);
     if (t === "") throw new Invalid("A page needs a title.");
+    if (LINE_CONTROLS.test(t)) throw new Invalid("Titles cannot contain control characters.");
     if ([...t].length > TITLE_MAX) throw new Invalid(`Titles can be at most ${TITLE_MAX} characters.`);
     return t;
   }
   #checkDescription(description: string): string {
     const d = oneLine(description);
+    if (LINE_CONTROLS.test(d)) throw new Invalid("Descriptions cannot contain control characters.");
     if ([...d].length > DESCRIPTION_MAX)
       throw new Invalid(`Descriptions are one line of at most ${DESCRIPTION_MAX} characters.`);
     return d;

@@ -27,6 +27,8 @@ const invalid = (field: string, code: string, message: string): never => {
   throw new KnowledgeMetadataError(field, code, message);
 };
 const controls = /[\p{Cc}\p{Cf}]/u;
+/** What a title or description may not hold. Format characters may: one joins the parts of an emoji such as 👩‍💻. */
+export const LINE_CONTROLS = /\p{Cc}/u;
 export const tagKey = (tag: string): string => tag.normalize("NFKC").toLowerCase().replace(/\s+/gu, " ").trim();
 export function normalizeTags(value: unknown): string[] {
   if (!Array.isArray(value)) return invalid("tags", "type", "Use a list of strings.");
@@ -123,8 +125,10 @@ export function parseKnowledgeSource(source: string): KnowledgeSource {
     ["description", 300],
   ] as const) {
     const value = values[key] as string | undefined;
-    if (value && (controls.test(value) || [...value].length > max))
-      return failAt(key, "length", `Use one line of at most ${max} characters.`);
+    // Line breaks and tabs become spaces, as in a title typed on the page.
+    if (value && LINE_CONTROLS.test(value.replace(/\s+/gu, " ")))
+      return failAt(key, "control_character", "Use text without control characters.");
+    if (value && [...value].length > max) return failAt(key, "length", `Use one line of at most ${max} characters.`);
   }
   let tags: string[];
   try {

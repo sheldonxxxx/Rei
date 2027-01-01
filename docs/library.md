@@ -6,7 +6,7 @@ Library stores successful uploads and explicitly published agent deliverables in
 
 The database stores files, immutable versions, folders and chat references. Uploads enter the Library immediately; retained tool media appears only when the agent publishes it.
 
-File identity is independent of its filename. Every version points to an original-byte blob envelope. Revisions require the expected base version and return 409 on a conflict. Restoring history appends a version. Messages, reports and questions pin both `fileId` and `versionId`; inspecting an older version is never interrupted by an AI update.
+File identity is independent of its filename. Every version points to an original-byte blob envelope. Revisions require the expected base version and return 409 on a conflict. Restoring history appends a version. Messages, reports and questions pin both `fileId` and `versionId`; inspecting an older version is never interrupted by an AI update. The current version downloads, and is attached, under the file's name in the Library; older versions keep the name they came with.
 
 The application currently has one authenticated owner; Library follows that account boundary. Privacy labels accumulate when files are published, staged or reused in another chat. Deleting a chat removes its association while retaining files. Related chats include surviving upload, input and output associations.
 
