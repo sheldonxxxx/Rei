@@ -200,7 +200,8 @@ export class AttachmentService {
         .replace(/[\x00-\x1f\x7f]/g, "_")
         .split(/[\\/]/)
         .pop()
-        ?.slice(0, 240) || "attachment";
+        ?.slice(0, 240)
+        .toWellFormed() || "attachment";
     const mediaType = normalizeMediaType(file.type, name);
     // An attachment-specific envelope prevents trace-blob deduplication from coupling their deletion lifetimes.
     const header = envelope(id);

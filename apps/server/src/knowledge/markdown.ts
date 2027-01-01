@@ -135,6 +135,8 @@ function headings(all: readonly string[]): Head[] {
   let para = -1;
   let inside: "list" | "note" | "table" | null = null;
   let gap = true;
+  // The next line that is not blank, kept so that a run of blank lines is looked through once.
+  let next = 0;
   const startsBlock = (i: number): boolean =>
     FENCE.test(all[i]!) ||
     parseAtxHeading(all[i]!) !== null ||
@@ -168,8 +170,12 @@ function headings(all: readonly string[]): Head[] {
       continue;
     }
     if (inside === "note") {
-      const next = all.slice(i + 1).find((l) => !BLANK.test(l)) ?? "";
-      if (CONTINUED.test(line) || (blank && CONTINUED.test(next))) continue;
+      if (CONTINUED.test(line)) continue;
+      if (blank) {
+        if (next <= i) next = i + 1;
+        while (next < all.length && BLANK.test(all[next]!)) next++;
+        if (CONTINUED.test(all[next] ?? "")) continue;
+      }
       inside = null;
       if (blank) continue;
     } else if (blank) {
@@ -210,8 +216,9 @@ function headings(all: readonly string[]): Head[] {
 }
 
 /** The page's sections: "top" (always present, maybe empty) and one per heading, in order. */
-export function sections(body: string): Section[] {
-  const all = lines(body);
+export const sections = (body: string): Section[] => sectionsOf(lines(body));
+
+function sectionsOf(all: readonly string[]): Section[] {
   const heads = headings(all);
   const out: Section[] = [
     {
@@ -229,13 +236,8 @@ export function sections(body: string): Section[] {
   const stack: Section[] = [];
   const slugs = headingSlugs(heads.map((h) => h.text));
   heads.forEach((h, k) => {
-    let end = all.length;
-    for (let j = k + 1; j < heads.length; j++)
-      if (heads[j]!.level <= h.level) {
-        end = heads[j]!.line;
-        break;
-      }
-    while (stack.length > 0 && stack[stack.length - 1]!.level >= h.level) stack.pop();
+    // A heading ends the open sections of its own level and below; the ones still open at the end reach the page's end.
+    while (stack.length > 0 && stack[stack.length - 1]!.level >= h.level) stack.pop()!.end = h.line;
     const section: Section = {
       index: k + 1,
       level: h.level,
@@ -243,7 +245,7 @@ export function sections(body: string): Section[] {
       slug: slugs[k]!,
       path: [...stack.map((s) => s.heading), h.text],
       start: h.line,
-      end,
+      end: all.length,
       headEnd: h.headEnd,
       ownEnd: heads[k + 1]?.line ?? all.length,
     };
@@ -254,7 +256,7 @@ export function sections(body: string): Section[] {
 }
 
 export const sectionText = (body: string, s: Section): string => lines(body).slice(s.start, s.end).join("\n");
-export const ownText = (body: string, s: Section): string => lines(body).slice(s.start, s.ownEnd).join("\n");
+export const ownText = (all: readonly string[], s: Section): string => all.slice(s.start, s.ownEnd).join("\n");
 
 const norm = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
 
@@ -305,14 +307,15 @@ export function findSection(body: string, ref: string): Section {
 
 /** One line per heading: `§n heading #slug (≈tokens)`, indented by depth. */
 export function outline(body: string): string[] {
-  const all = sections(body);
+  const text = lines(body);
+  const all = sectionsOf(text);
   const top = all[0]!;
   const out: string[] = [];
-  const topTokens = estimateTokens(ownText(body, top));
+  const topTokens = estimateTokens(ownText(text, top));
   if (topTokens > 0 && all.length > 1) out.push(`§0 (top) (≈${topTokens})`);
   for (const s of all.slice(1))
     out.push(
-      `${"  ".repeat(Math.max(0, s.level - 1))}§${s.index} ${s.heading} #${s.slug} (≈${estimateTokens(sectionText(body, s))})`,
+      `${"  ".repeat(Math.max(0, s.level - 1))}§${s.index} ${s.heading} #${s.slug} (≈${estimateTokens(text.slice(s.start, s.end).join("\n"))})`,
     );
   return out;
 }
@@ -462,8 +465,9 @@ export function refs(body: string): Refs {
 /** The search chunks of a page: each section's own text, cut to about `max` characters, with its heading path. */
 export function chunks(body: string, max = 1_600): { path: string[]; sectionIndex: number; text: string }[] {
   const out: { path: string[]; sectionIndex: number; text: string }[] = [];
-  for (const s of sections(body)) {
-    const text = ownText(body, s).trim();
+  const all = lines(body);
+  for (const s of sectionsOf(all)) {
+    const text = ownText(all, s).trim();
     if (text === "") continue;
     for (let at = 0; at < text.length; at += max)
       out.push({ path: s.path, sectionIndex: s.index, text: text.slice(at, at + max) });

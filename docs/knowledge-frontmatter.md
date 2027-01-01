@@ -21,7 +21,7 @@ Tags are flat shared labels. Identity uses NFKC, lowercase comparison, and norma
 ## Interfaces
 
 - Create/save HTTP routes accept optional `metadata: { tags: string[] }` or `sourceMarkdown`. Source input cannot accompany title, description, body or metadata. Saves require `baseRevision`.
-- `knowledge_write` accepts metadata on create, metadata or source on edit, and `set_metadata`, `add_tags`, `remove_tags` edit operations. Tag changes require a base revision and are refused for agents on locked pages. Source reads remain native properties plus plain body; source export is available over HTTP.
+- `knowledge_write` accepts metadata on create; metadata, title, description, body or source on edit (without ops); and `set_metadata`, `add_tags`, `remove_tags` edit operations. Tag changes require a base revision and are refused for agents on locked pages. Source reads remain native properties plus plain body; source export is available over HTTP.
 - `GET /api/knowledge/tags` suggests tags used by non-trashed pages. No independent tag registry or global rename exists.
 - HTTP search accepts `q`, `under`, `tags` (a JSON string array) and `limit` (1–20). Agent search uses optional `query`, `under`, `tags` (a string array) and `limit`. Every supplied tag must match. Without query text, results sort by update time, with page id breaking ties.
 - Tags affect lexical discovery and exact filtering, not semantic embedding text. Both retrieval paths filter before selecting a limited result set; all section candidates can compete before page deduplication.

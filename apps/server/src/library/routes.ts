@@ -68,7 +68,8 @@ export function libraryRoutes(app: Hono, deps: AppDeps, contract: ContractOption
     const image =
       thumbnail === "1" && ["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"].includes(imageType);
     c.header("content-type", image ? imageType : "application/octet-stream");
-    const name = downloadFilename(a.name, a.mediaType);
+    // A name cut in the middle of an emoji cannot be encoded.
+    const name = downloadFilename(a.name, a.mediaType).toWellFormed();
     const dot = name.lastIndexOf(".");
     const ext = dot > 0 ? name.slice(dot) : "";
     const asciiExt = /^\.[a-z0-9]{1,10}$/i.test(ext) ? ext : "";

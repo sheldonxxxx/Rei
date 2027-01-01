@@ -11,6 +11,7 @@ export { ATTACHMENT_MAX_BYTES, MESSAGE_MAX_ATTACHMENT_BYTES, MESSAGE_MAX_ATTACHM
 export type { FilePreviewKind } from "./file-preview.ts";
 export {
   downloadFilename,
+  fileExtension,
   filePreview,
   INLINE_IMAGE_MEDIA_TYPES,
   inlineAttachmentKind,
