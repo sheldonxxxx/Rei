@@ -475,16 +475,18 @@ fun UserBubble(
                 }
             }
         }
-        val status = when {
-            message.status == "aborted" -> R.string.chat_msg_cancelled
-            steering -> R.string.chat_msg_steering
-            message.status == "pending" -> R.string.chat_msg_queued
-            else -> null
-        }
+        val status = userMessageStatusRes(message.status, steering)
         if (status != null) MessageStatus(stringResource(status))
         if (actions != null) UserActionRow(message, actions)
     }
     }
+}
+
+internal fun userMessageStatusRes(status: String, steering: Boolean): Int? = when {
+    status == "aborted" -> R.string.chat_msg_cancelled
+    status == "pending" && steering -> R.string.chat_msg_steering
+    status == "pending" -> R.string.chat_msg_queued
+    else -> null
 }
 
 /** The quiet word under your message: Queued, Steering, Sending…, Cancelled before running. */

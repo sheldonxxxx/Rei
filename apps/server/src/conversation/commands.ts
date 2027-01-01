@@ -5,7 +5,7 @@
 
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
-import { InboxDoc, type InboxState, type UserInput } from "@earendil-works/pi-durable";
+import { InboxDoc, type InboxState, LiveDoc, type UserInput } from "@earendil-works/pi-durable";
 import type {
   Attachment,
   LocationPoint,
@@ -212,7 +212,6 @@ export class ConversationCommands {
         role: input.role,
         text: input.text,
         at: now,
-        ...(steer ? { steer: true as const } : {}),
         ...(input.attachments?.length ? { attachments: input.attachments } : {}),
         ...(input.mentions?.length ? { mentions: input.mentions } : {}),
         ...(skills.length ? { selectedSkills: skills } : {}),
@@ -339,15 +338,21 @@ export class ConversationCommands {
         const prior = ledger.byRequest[input.requestId];
         if (prior !== undefined) return prior;
         const submitted = await tx.submissionByRequest(ts.conv.id, runId);
-        if (!submitted)
+        if (!submitted) {
+          const busy = (await tx.doc(LiveDoc, ts.conv.id)).run !== undefined;
+          const entryData: InputData = steer && busy ? { ...data, steer: true } : data;
           await ts.conv.admit(tx, {
             type: "input",
             content,
             requestId: runId,
             ...(steer ? { whenBusy: "steer" as const } : {}),
             ...(isBackgroundInput(input) ? { onAbort: "keep" as const } : {}),
-            entry: { kind: input.role === "report" ? REPORT_KIND : INPUT_KIND, data: data as unknown as JsonValue },
+            entry: {
+              kind: input.role === "report" ? REPORT_KIND : INPUT_KIND,
+              data: entryData as unknown as JsonValue,
+            },
           });
+        }
         ledger.byId[runId] = record as never;
         ledger.order.push(runId);
         ledger.byRequest[input.requestId] = runId;
