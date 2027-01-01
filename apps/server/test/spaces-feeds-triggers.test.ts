@@ -400,4 +400,34 @@ describe("Space Phase 2: triggers targeting Spaces & zero-LLM connector feeds", 
       toolsSpy.mockRestore();
     }
   });
+
+  it("syncs feeds that fall due together a few at a time, and each once", async () => {
+    server = await startSignedIn();
+    const { store, spaces, mcp } = server.host.plane;
+    const space = spaces.create({ title: "Many", dataModel: {}, context: { actorKind: "user", actorId: null } }).space;
+    for (let i = 0; i < 12; i++)
+      store.db.run(
+        `INSERT INTO space_feeds (id, space_id, target_path, source_kind, config_json, interval_sec, status, failures, created_at, updated_at)
+         VALUES (?, ?, ?, 'connector_tool', ?, 60, 'idle', 0, 1, 1)`,
+        `fd_${i}`,
+        space.id,
+        `/v${i}`,
+        JSON.stringify({ connectorId: "c1", tool: "read", args: {} }),
+      );
+    let going = 0;
+    let most = 0;
+    let calls = 0;
+    const list = vi.spyOn(mcp, "list").mockImplementation(async () => {
+      calls++;
+      most = Math.max(most, ++going);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      going--;
+      return [];
+    });
+    const feeds = new SpaceFeedRunner({ store, spaces, mcp, log: nullLogger });
+    await Promise.all([feeds.tickDue(), feeds.tickDue()]);
+    list.mockRestore();
+    expect(calls).toBe(12);
+    expect(most).toBe(4);
+  });
 });

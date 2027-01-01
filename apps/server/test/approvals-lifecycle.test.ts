@@ -1,5 +1,5 @@
 import type { Extension } from "@earendil-works/pi-durable";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGuard } from "../src/pi/guard.ts";
 import { context } from "../src/pi/trees.ts";
 import {
@@ -191,6 +191,27 @@ describe("restart", () => {
     );
     await sayAndSettle(server, a, "anything new?");
     expect(stepPayloads(server, a).join("\n")).toContain("was expired");
+  });
+
+  it("a sweep that could not write is tried again, and what ran out still expires", async () => {
+    server = await startSignedIn({ config: { approvalTtlMs: 600_000 } });
+    const a = await chat(server);
+    await setProfile(server, a, "strict");
+    await askApproval(server, a, todo("milk"));
+    const { approvals, adapter } = plane();
+    const broken = vi.spyOn(approvals, "expireDue").mockImplementation(() => {
+      throw new Error("database or disk is full");
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await expect(adapter.approvals.sweep()).rejects.toThrow(/full/);
+      broken.mockRestore();
+      server.clock.advance(600_300);
+      await vi.advanceTimersByTimeAsync(61_000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await until(async () => (await pending(server!)).length === 0, 10_000, "the next sweep");
   });
 
   it("a grant survives a restart", async () => {

@@ -22,6 +22,7 @@ import { type AppStore, parseWorkspace, type RunRow, type SessionRow } from "../
 import type { ExecBackend } from "./backend.ts";
 import { blockNote, type EgressService } from "./egress.ts";
 import { sandboxNetworkKey, sandboxNetworkSection } from "./sandbox-network.ts";
+import { addWorkspaceTaint } from "./workspaces.ts";
 
 export const SANDBOX_CONNECTOR = "sandbox";
 export const DEFAULT_TIMEOUT_S = 120;
@@ -207,9 +208,7 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
       await backend.ready(treeId);
       if (device) {
         // The user's own files (ADR 0033): what comes back is private data. The agent-wide sandbox labels do not apply.
-        if (reads)
-          for (const session of caller ? [caller] : store.sessions.treeSessions(treeId))
-            store.sessions.addTaint(session.id, ["private"]);
+        if (reads) addWorkspaceTaint(store, treeId, "device", caller?.id);
         return undefined;
       }
       // A sandbox read/bash can see another session's files. Carry its labels before returning data or issuing egress.
@@ -220,10 +219,7 @@ export function createExecExtension(deps: ExecToolsDeps): Extension {
       if (owner) {
         if (!caller && store.agents?.agentCapabilities(owner.agent_id)?.sandbox === false)
           return fail("Sandbox access is disabled for this agent.");
-        const labels = store.db
-          .all<{ taint: string }>("SELECT taint FROM sessions WHERE agent_id = ?", owner.agent_id)
-          .flatMap((r) => JSON.parse(r.taint));
-        for (const session of store.sessions.treeSessions(treeId)) store.sessions.addTaint(session.id, labels);
+        addWorkspaceTaint(store, treeId, "sandbox");
       }
       return undefined;
     } catch (error) {

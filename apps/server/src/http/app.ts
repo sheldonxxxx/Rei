@@ -632,6 +632,7 @@ export function createApp(deps: AppDeps): Hono {
     const device = currentDevice(c);
     await auth.logout(credential(c));
     deps.notifications?.removeDevice(device.id);
+    deps.mcp?.removeDevice(device.id);
     if (bearer(c) === undefined) deleteCookie(c, SESSION_COOKIE, { path: "/", secure: secureFor(c) });
     return { ok: true };
   });
@@ -655,6 +656,7 @@ export function createApp(deps: AppDeps): Hono {
     const id = param(c, "id") ?? "";
     auth.revokeDevice(id);
     deps.notifications?.removeDevice(id);
+    deps.mcp?.removeDevice(id);
     if (id === currentDevice(c).id && bearer(c) === undefined)
       deleteCookie(c, SESSION_COOKIE, { path: "/", secure: secureFor(c) });
     return { ok: true };

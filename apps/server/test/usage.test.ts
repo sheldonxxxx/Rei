@@ -750,6 +750,48 @@ describe("Usage API and real Pi instrumentation", () => {
     }
   });
 
+  it("offers OpenAI's built-in search only where the call offers web_search", async () => {
+    gateway = await startFakeGateway({ bearer: STANDIN, behavior: () => ({ kind: "text", text: "ok", usage: raw }) });
+    const f = fixture();
+    try {
+      const runtime = await createModelRuntime({ mode: "gateway", standin: { read: async () => STANDIN } });
+      const ref = runtime.ref("gpt-6.1-sol");
+      const models = instrumentModels(runtime.models, {
+        recorder: f.recorder,
+        gatewayUrl: gateway.url,
+        nativeSearch: () => true,
+        resolveCall: () => ({ sessionId: undefined, runId: undefined, purpose: "chat", deadlines: DEFAULT_DEADLINES }),
+      });
+      const model = models.getModel(ref.provider, ref.modelId)!;
+      const call = async (...names: string[]) => {
+        const toolsAdded = names.map((name) => ({
+          name,
+          description: name,
+          parameters: { type: "object", properties: {} },
+        }));
+        await models.completeSimple(model, {
+          messages: [
+            ...(names.length ? [{ role: "system", content: "", toolsAdded, timestamp: activation } as never] : []),
+            { role: "user", content: "Summarize this", timestamp: activation },
+          ],
+        });
+      };
+      await call();
+      await call("start_session");
+      await call("web_search", "web_fetch");
+      type Tool = { type: string; name?: string };
+      const tools = gateway.seen.map((r) => {
+        const body = JSON.parse(r.raw) as { tools?: Tool[]; input: { tools?: Tool[] }[] };
+        return [...body.input.flatMap((item) => item.tools ?? []), ...(body.tools ?? [])].map((t) =>
+          t.type === "function" ? t.name : `built-in ${t.type}`,
+        );
+      });
+      expect(tools).toEqual([[], ["start_session"], ["web_fetch", "built-in web_search"]]);
+    } finally {
+      f.close();
+    }
+  });
+
   it("records context tokens for a Chat Completions connection", async () => {
     gateway = await startFakeGateway({
       bearer: STANDIN,

@@ -151,6 +151,8 @@ export class BackupService {
   readonly #d: BackupServiceDeps;
   #running: Promise<void> | undefined;
   #activeRestic: ResticClient | undefined;
+  /** Rei is stopping: a backup that is still making its bundle goes no further. */
+  #ending = false;
   #hadInterrupted = false;
   #timer: ReturnType<typeof setInterval> | undefined;
   #sizeCache: { at: number; bytes: number } | undefined;
@@ -414,6 +416,7 @@ export class BackupService {
       });
       const { manifest } = await bundle.write(trigger);
       counts = manifest.counts;
+      if (this.#ending) throw new Error("Rei stopped before this backup finished.");
       await restic.unlock?.({ removeAll: this.#hadInterrupted });
       this.#hadInterrupted = false;
       const result = await restic.backup(at(d.stagingDir!, "bundle"), [
@@ -527,6 +530,7 @@ export class BackupService {
   }
 
   begin(): void {
+    this.#ending = false;
     this.#failInterrupted();
     this.#timer = setInterval(() => void this.tick(), this.#d.tickMs ?? TICK_MS);
     this.#timer.unref?.();
@@ -535,6 +539,7 @@ export class BackupService {
   async end(): Promise<void> {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = undefined;
+    this.#ending = true;
     this.#activeRestic?.abort?.();
     await this.#running?.catch(() => {});
   }

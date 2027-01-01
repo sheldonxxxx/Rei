@@ -19,8 +19,8 @@ Ids are 2 to 32 characters: a lowercase letter, then lowercase letters, digits o
 /** "24h", "30m", "90s", "2d" or "0" as milliseconds. */
 export function parseGrace(text: string): number {
   const m = /^(\d+)([smhd]?)$/.exec(text.trim());
-  if (!m) throw new Error("--grace takes a number with a unit: 30m, 24h, 2d (or 0).");
-  const unit = { "": 1000, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "" | "s" | "m" | "h" | "d"];
+  if (!m || (!m[2] && Number(m[1]) !== 0)) throw new Error("--grace takes a number with a unit: 30m, 24h, 2d (or 0).");
+  const unit = { "": 0, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[m[2] as "" | "s" | "m" | "h" | "d"];
   return Number(m[1]) * unit;
 }
 

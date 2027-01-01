@@ -258,8 +258,13 @@ export function createTriggersExtension(deps: TriggerToolsDeps): Extension {
     return row;
   };
 
+  const changesSpace = (a: Record<string, unknown>): boolean => {
+    if (a.spaceId === undefined) return false;
+    const row = typeof a.id === "string" ? triggers.row(a.id) : undefined;
+    return (a.spaceId || null) !== (row?.space_id ?? null);
+  };
   const onlyPaused = (a: Record<string, unknown>): boolean =>
-    typeof a.paused === "boolean" && PATCH_KEYS.every((k) => a[k] === undefined || a[k] === null);
+    typeof a.paused === "boolean" && PATCH_KEYS.every((k) => a[k] === undefined || a[k] === null) && !changesSpace(a);
 
   const configure = (
     operation: string,

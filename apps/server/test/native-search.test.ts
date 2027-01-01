@@ -21,6 +21,19 @@ describe("withNativeSearch", () => {
     expect(twice.include).toEqual(["reasoning.encrypted_content", "web_search_call.action.sources"]);
   });
 
+  it("drops the function tool from tools added in the input too, and an item left without tools", () => {
+    const fn = (name: string) => ({ type: "function", name });
+    const user = { role: "user", content: "hi" };
+    const out = withNativeSearch({
+      input: [
+        { type: "additional_tools", tools: [fn("web_search")] },
+        user,
+        { type: "additional_tools", tools: [fn("web_search"), fn("web_fetch")] },
+      ],
+    }) as { input: unknown[] };
+    expect(out.input).toEqual([user, { type: "additional_tools", tools: [fn("web_fetch")] }]);
+  });
+
   it("leaves a non-object payload alone", () => {
     expect(withNativeSearch(undefined)).toBeUndefined();
   });

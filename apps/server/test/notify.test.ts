@@ -562,6 +562,16 @@ describe("Firebase delivery", () => {
       body: "Rei is trying to reach you with an urgent alert.",
       ring: "1",
     });
+
+    // A title the agent wrote for the alert is as private as its text: the chat's name stands in.
+    await say(s, id, tool("ring", { message: "Results are in", title: "Biopsy result arrived" }));
+    const own = await until(
+      () => gw.sent("/notify/fcm/send").filter((c) => c.body.data.event === "ring")[2],
+      10_000,
+      "the hidden agent ring",
+    );
+    expect(own.body.data.title).toBe((await detail(s, id)).session.title);
+    expect(JSON.stringify(own.body)).not.toMatch(/Biopsy|Results are in/);
   });
 });
 

@@ -50,12 +50,14 @@ export function createNotifyExtension(deps: NotifyToolsDeps): Extension {
         if (!session) return fail("This session is no longer available.");
         const message = (args.message ?? "").trim();
         if (!message) return fail("Give a short message explaining why you are ringing the user.");
-        const title = (args.title ?? "").trim() || session.title || "Rei";
+        const named = session.title || "Rei";
+        const title = (args.title ?? "").trim() || named;
         store.tx(() => {
           store.queueNotify({
             event: "ring",
             sessionId: session.id,
             title,
+            hiddenTitle: named,
             body: message,
             ring: true,
             dedupe: `ring:${api.callId}`,

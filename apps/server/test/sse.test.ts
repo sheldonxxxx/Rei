@@ -3,6 +3,7 @@ import { serve } from "@hono/node-server";
 import { SESSION_COOKIE } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
 import { totpCode } from "../src/auth/totp.ts";
+import { viewSseResponse } from "../src/http/sse.ts";
 import { SseReader, until, ViewReader } from "./helpers/client.ts";
 import { PASSWORD, startSignedIn, type TestServer } from "./helpers/server.ts";
 
@@ -20,6 +21,27 @@ const idle = (s: TestServer, id: string, runs: number) =>
     const d = (await s.client.get(`/api/sessions/${id}`)).body;
     return d.runs.length >= runs && d.runs.every((r: { status: string }) => r.status === "completed") ? d : undefined;
   });
+
+describe("a stream closed while it opens", () => {
+  it("drops its subscription as soon as it has opened", async () => {
+    let opened!: () => void;
+    let watching = 0;
+    const gate = new Promise<void>((resolve) => {
+      opened = resolve;
+    });
+    const res = viewSseResponse({
+      subscribe: async () => {
+        await gate;
+        watching++;
+        return () => void watching--;
+      },
+    });
+    await res.body!.cancel();
+    opened();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(watching).toBe(0);
+  });
+});
 
 describe("session stream", () => {
   it("starts with a snapshot of the Conversation View, without SSE ids, and the content type is event-stream", async () => {

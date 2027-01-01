@@ -264,6 +264,49 @@ describe("approvals inside a script", () => {
     expect(server.host.plane.codemode.workers).toBe(0);
   });
 
+  it("asks again for the same call once its grant is revoked, in a trigger's chat", async () => {
+    server = await startSignedIn();
+    const s = server;
+    const triggers = s.host.plane.triggers;
+    const send = script('await tools.demo_send_message({ to: "sam", text: "hi" });');
+    const t: Trigger = triggers.store.create({
+      agentId: s.host.plane.store.agents.defaultAgentId()!,
+      createdBySessionId: null,
+      fields: {
+        name: "Script trigger",
+        start: { kind: "schedule", schedule: { kind: "daily", times: ["09:00"], timeZone: "UTC" } },
+        action: { kind: "prompt", prompt: send },
+        landing: "new",
+        report: "on_change",
+        hideInList: true,
+        latenessMinutes: 120,
+        catchUp: "once",
+        overlap: "skip",
+        profile: "standard",
+        allow: [],
+      },
+    });
+    await s.client.post(`/api/triggers/${t.id}/run`, {});
+    const id = await until(() => triggers.store.runsOfTrigger(t.id).at(-1)?.session_id ?? undefined, 20_000, "a chat");
+    const [approval] = await waitPending(s, id);
+    expect((await decide(s, approval!.id, { decision: "approve", length: "session" })).status).toBe(200);
+    await settled(s, id, 2);
+    const sends = () => effectTools(s).filter((name) => name === "demo_send_message").length;
+    const again = async () => {
+      const runs = (await detail(s, id)).runs.length;
+      await say(s, id, send);
+      await settled(s, id, runs + 1);
+    };
+    const before = sends();
+    await again();
+    expect(sends()).toBe(before + 1);
+    const [grant] = (await s.client.get("/api/grants")).body.grants;
+    expect((await s.client.call("DELETE", `/api/grants/${grant.id}`)).status).toBe(200);
+    await again();
+    expect(sends()).toBe(before + 1);
+    expect(await waitPending(s, id)).toHaveLength(1);
+  });
+
   it("resumes a script's connector call and grants later calls to that tool in the script", async () => {
     const gw = new FakeMcpGateway();
     gw.add("con_notes", "Notes", [mcpTool("add_note", "Create a new note with a title and body.")]);

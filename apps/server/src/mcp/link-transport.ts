@@ -18,7 +18,9 @@ export class LinkTransport implements Transport {
   readonly #encoder = new TextEncoder();
   readonly #decoder = new TextDecoder();
   #stream: DeviceStream | undefined;
-  #buffer = "";
+  /** The pieces of the line that has not ended yet: a large answer arrives in many, so they are joined only once. */
+  #parts: string[] = [];
+  #length = 0;
   #closed = false;
 
   constructor(links: DeviceLinks, deviceId: string, key: string) {
@@ -48,10 +50,14 @@ export class LinkTransport implements Transport {
 
   #data(bytes: Uint8Array): void {
     if (this.#closed) return;
-    this.#buffer += this.#decoder.decode(bytes, { stream: true });
-    for (let end = this.#buffer.indexOf("\n"); end >= 0; end = this.#buffer.indexOf("\n")) {
-      const line = this.#buffer.slice(0, end).replace(/\r$/, "");
-      this.#buffer = this.#buffer.slice(end + 1);
+    const text = this.#decoder.decode(bytes, { stream: true });
+    let from = 0;
+    for (let end = text.indexOf("\n"); end >= 0; end = text.indexOf("\n", from)) {
+      this.#parts.push(text.slice(from, end));
+      from = end + 1;
+      const line = this.#parts.join("").replace(/\r$/, "");
+      this.#parts = [];
+      this.#length = 0;
       if (line.trim() === "") continue;
       let message: JSONRPCMessage;
       try {
@@ -62,8 +68,13 @@ export class LinkTransport implements Transport {
         continue;
       }
       this.onmessage?.(message);
+      if (this.#closed) return;
     }
-    if (this.#buffer.length > MAX_LINE_CHARS) {
+    if (from < text.length) {
+      this.#parts.push(text.slice(from));
+      this.#length += text.length - from;
+    }
+    if (this.#length > MAX_LINE_CHARS) {
       this.onerror?.(new Error("The device's MCP server sent a line that is too long."));
       void this.close();
     }
@@ -72,7 +83,8 @@ export class LinkTransport implements Transport {
   #ended(): void {
     if (this.#closed) return;
     this.#closed = true;
-    this.#buffer = "";
+    this.#parts = [];
+    this.#length = 0;
     this.onclose?.();
   }
 }

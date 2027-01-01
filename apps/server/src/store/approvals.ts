@@ -694,7 +694,9 @@ export class ApprovalStore {
         tool,
         argsHash,
         this.#now,
-        onceOnly ? 1 : 0,
+        // A longer grant counts only when its own approval is named. Without one, the policy already said to ask, so that
+        // grant was revoked or does not cover this call, and its approval must not let the call through.
+        onceOnly || approvalId === undefined ? 1 : 0,
         approvalId ?? null,
         approvalId ?? null,
         approvalId ?? null,

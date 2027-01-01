@@ -4,10 +4,35 @@
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import type { Db } from "../db/db.ts";
 import type { DeviceWorkspaces, StoredWorkspace } from "../devices/exec-backend.ts";
-import { parseWorkspace } from "../store/store.ts";
+import { type AppStore, parseWorkspace } from "../store/store.ts";
 import type { Clock } from "../util/clock.ts";
 import type { Logger } from "../util/log.ts";
 import { type ExecBackend, UNAVAILABLE } from "./backend.ts";
+
+/**
+ * Labels a chat before a file of its workspace reaches the model. A device folder holds the owner's own files: private,
+ * for the reading chat (or every chat of the tree when the reader is not known). Rei's sandbox is shared by the agent's
+ * chats, so what any of them has read may be in its files: their labels carry over.
+ */
+export function addWorkspaceTaint(
+  store: AppStore,
+  treeId: string,
+  kind: TreeWorkspace["kind"],
+  sessionId?: string,
+): void {
+  const tree = store.sessions.treeSessions(treeId);
+  if (kind === "device") {
+    for (const id of sessionId ? [sessionId] : tree.map((s) => s.id)) store.sessions.addTaint(id, ["private"]);
+    return;
+  }
+  const labels = store.db
+    .all<{ taint: string }>(
+      "SELECT taint FROM sessions WHERE agent_id = (SELECT agent_id FROM sessions WHERE tree_id = ? LIMIT 1)",
+      treeId,
+    )
+    .flatMap((r) => JSON.parse(r.taint));
+  for (const session of tree) store.sessions.addTaint(session.id, labels);
+}
 
 /** What the file and command tools use for one tree: Rei's sandbox or a device folder. */
 export interface TreeWorkspace {

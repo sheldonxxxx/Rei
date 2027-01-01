@@ -140,8 +140,6 @@ export class SshExecBackend implements ExecBackend {
   readonly knownHostsFile: string;
   readonly #conn: ReconnectingConnection;
   readonly #log: Logger;
-  /** Trees whose workspace folder was made in this process. */
-  readonly #made = new Set<string>();
 
   constructor(options: SshExecOptions) {
     // The host key comes from the key volume and is written as the only trusted line; the file lives under $TMPDIR.
@@ -182,11 +180,8 @@ export class SshExecBackend implements ExecBackend {
   }
 
   async ready(treeId: string): Promise<void> {
-    if (!(await this.#conn.reachable())) {
-      this.#made.clear();
-      throw new Error(UNAVAILABLE);
-    }
-    if (this.#made.has(treeId)) return;
+    if (!(await this.#conn.reachable())) throw new Error(UNAVAILABLE);
+    // Every time, although it is almost always there: a command in the sandbox can delete the folder.
     const env = this.env(treeId);
     const made = await within(
       20_000,
@@ -198,7 +193,6 @@ export class SshExecBackend implements ExecBackend {
       this.#log.warn("workspace.prepare_failed", { treeId, code: made.error.code });
       throw new Error(PREPARE_FAILED);
     }
-    this.#made.add(treeId);
   }
 
   reset(): void {
@@ -214,7 +208,6 @@ export class SshExecBackend implements ExecBackend {
       this.env(treeId).remove(this.cwd(treeId), { recursive: true, force: true }, BACKGROUND_CONTEXT),
     );
     if (!removed.ok) throw new Error(`remove failed: ${removed.error.code}`);
-    this.#made.delete(treeId);
   }
 
   async close(): Promise<void> {

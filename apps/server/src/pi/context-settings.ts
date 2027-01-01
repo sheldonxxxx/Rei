@@ -142,18 +142,22 @@ export function updateContextSettings(
       if (Object.keys(p).length > 0) modelOverrides[id] = p;
     }
   }
-  store.metaSet(COMPACTION_KEY, JSON.stringify({ policy, modelOverrides }));
-  if (req.home === null) store.metaSet(HOME_KEY, null);
-  else if (req.home !== undefined) {
-    const next = { ...readContextSettings(store).home, ...checkHome(req.home) };
-    store.metaSet(
-      HOME_KEY,
-      JSON.stringify({
-        idleGapMs: next.idleGapMinutes * 60_000,
-        recentMessages: next.recentMessages,
-        maxTokens: next.maxTokens,
-      }),
-    );
-  }
+  // Every part is checked before any is written: a refused request changes nothing.
+  const home = req.home === null || req.home === undefined ? undefined : checkHome(req.home);
+  store.tx(() => {
+    store.metaSet(COMPACTION_KEY, JSON.stringify({ policy, modelOverrides }));
+    if (req.home === null) store.metaSet(HOME_KEY, null);
+    else if (home) {
+      const next = { ...readContextSettings(store).home, ...home };
+      store.metaSet(
+        HOME_KEY,
+        JSON.stringify({
+          idleGapMs: next.idleGapMinutes * 60_000,
+          recentMessages: next.recentMessages,
+          maxTokens: next.maxTokens,
+        }),
+      );
+    }
+  });
   return readContextSettings(store);
 }

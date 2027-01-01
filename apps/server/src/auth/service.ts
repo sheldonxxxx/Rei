@@ -366,6 +366,9 @@ export class AuthService {
     expiresIn: number;
     interval: number;
   }> {
+    const deviceCode = toBase64Url(randomBytes(32));
+    const hash = await sha256Hex(deviceCode);
+    // No await from here to the entry being added, so requests that arrive together cannot all pass the limit.
     this.#pruneDeviceCodes();
     if (this.#deviceCodes.size >= DEVICE_CODE_MAX_PENDING) {
       this.#log.warn("auth.device_code_limit");
@@ -374,9 +377,8 @@ export class AuthService {
     const taken = new Set([...this.#deviceCodes.values()].map((code) => code.userCode));
     let userCode = randomUserCode();
     while (taken.has(userCode)) userCode = randomUserCode();
-    const deviceCode = toBase64Url(randomBytes(32));
     const now = this.#clock.now();
-    this.#deviceCodes.set(await sha256Hex(deviceCode), {
+    this.#deviceCodes.set(hash, {
       userCode,
       label: device.label.trim().slice(0, 60),
       kind: device.kind,

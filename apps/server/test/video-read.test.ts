@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -313,5 +313,41 @@ describe("video_read tool", () => {
 
     await media.dispose();
     db.close();
+  });
+
+  it("labels the chat before it reads a workspace file: private for a device folder, the agent's labels for the sandbox", async () => {
+    for (const [kind, expected] of [
+      ["device", ["private"]],
+      ["sandbox", ["external"]],
+    ] as const) {
+      const root = mkdtempSync(join(dir, `${kind}-`));
+      writeFileSync(join(root, "clip.mp4"), new Uint8Array([0]));
+      const env = {
+        canonicalPath: async (p: string) => ok(p),
+        fileInfo: async () => ok({ size: 1 }),
+        // What the file holds does not matter here: the labels are added before it is opened.
+        exec: async () => ok({ exitCode: 1 }),
+      } as unknown as ExecutionEnv;
+      const { db, store, agent, media, session, runTool } = setupEnv({
+        workspaces: {
+          available: () => true,
+          forTree: () => ({
+            kind,
+            cwd: () => root,
+            env: () => env,
+            ready: async () => {},
+            reset: () => {},
+            scratch: async () => root,
+          }),
+        } as unknown as WorkspaceManager,
+      });
+      const other = store.createSession(agent.id).session;
+      store.sessions.addTaint(other.id, ["external"]);
+      await runTool({ action: "metadata", path: "clip.mp4" });
+      expect(JSON.parse(store.sessions.getSessionRow(session.id)!.taint)).toEqual(expected);
+      await media.dispose();
+      db.close();
+      rmSync(join(dir, "rei.sqlite"), { force: true });
+    }
   });
 });

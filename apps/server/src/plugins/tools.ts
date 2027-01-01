@@ -3,7 +3,7 @@ import { arr, int, lit, obj, str, union } from "@earendil-works/pi-schema";
 import type { PluginPreview } from "@rei/protocol";
 import { MODEL_AND_SCRIPTS, MODEL_ONLY } from "../pi/callers.ts";
 import { policyTool, type ToolCatalog } from "../pi/policy-ext.ts";
-import { unifiedDiff } from "../skills/diff.ts";
+import { joinDiffs, unifiedDiff } from "../skills/diff.ts";
 import type { AppStore } from "../store/store.ts";
 import { Invalid } from "../util/errors.ts";
 import type { PluginService } from "./service.ts";
@@ -114,12 +114,14 @@ export function createPluginsExtension(deps: {
             ...(before
               ? {
                   fromRevision: args.expectedRevision,
-                  diff: unifiedDiff(
-                    JSON.stringify(JSON.parse(before.package_json), null, 2),
-                    JSON.stringify(pkg, null, 2),
-                    `r${args.expectedRevision}`,
-                    "new",
-                  ),
+                  diff: joinDiffs([
+                    unifiedDiff(
+                      JSON.stringify(JSON.parse(before.package_json), null, 2),
+                      JSON.stringify(pkg, null, 2),
+                      `r${args.expectedRevision}`,
+                      "new",
+                    ),
+                  ]),
                 }
               : {}),
           };

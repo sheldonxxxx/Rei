@@ -114,22 +114,18 @@ export class TriggerScheduler {
       const next = nextRuns(schedule, now, 1)[0] ?? null;
       store.setNextFire(fresh.id, next, next === null ? "done" : undefined);
       store.changed(fresh.id);
-      if (fresh.catch_up === "skip" && now - due > MISSED_MS)
-        return store.insertRun({
+      const missed = fresh.catch_up === "skip" && now - due > MISSED_MS;
+      if (missed || now - due > lateness) {
+        const skipped = store.insertRun({
           triggerId: fresh.id,
           scheduledAt: due,
           status: "skipped",
-          reason: "missed",
+          reason: missed ? "missed" : "late",
           finishedAt: now,
         });
-      if (now - due > lateness)
-        return store.insertRun({
-          triggerId: fresh.id,
-          scheduledAt: due,
-          status: "skipped",
-          reason: "late",
-          finishedAt: now,
-        });
+        if (skipped && schedule.kind === "once") this.#runner.missedOnce(skipped, fresh, schedule.timeZone);
+        return skipped;
+      }
       if (store.isRunning(fresh.id))
         return store.insertRun({ triggerId: fresh.id, scheduledAt: due, ...this.#whileRunning(fresh, now) });
       return store.insertRun({ triggerId: fresh.id, scheduledAt: due });

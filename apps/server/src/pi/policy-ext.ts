@@ -1289,6 +1289,8 @@ export function createPolicyExtension(deps: PolicyDeps): Extension {
               status: code === undefined ? (result.isError ? "error" : "ok") : "not_executed",
               isError: result.isError === true,
               output: result.output ?? [],
+              // A call that a restart interrupted began in another process, which kept its arguments in memory only.
+              input: executionArgs(call.arguments as JsonObject),
               ...(code !== undefined
                 ? { errorCode: code }
                 : executedError !== undefined

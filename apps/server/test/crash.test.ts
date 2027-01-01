@@ -148,6 +148,9 @@ describe("kill -9 during a tool call", () => {
     const call = recoveredRun!.steps.find((s) => s.type === "tool.call" && s.toolName === "bash");
     // Pi supplies the interrupted result on recovery; the public contract calls that not_executed.
     expect(call).toMatchObject({ runId: d.runs[0]!.id, status: "not_executed", errorCode: "interrupted" });
+    // What the interrupted command was is still there to read.
+    const step = await child!.client.get(`/api/steps/${call!.id}`);
+    expect(JSON.stringify(step.body.tool.input)).toContain("marker.txt");
     expect(d.runs[0]!.status).not.toBe("running");
   });
 });

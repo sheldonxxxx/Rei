@@ -106,7 +106,7 @@ Control messages are JSON text frames defined in `packages/protocol/src/browser.
 
 ## Notifications and links
 
-Every delivery channel (Web Push today; APNs and FCM once their adapters exist) carries the same payload: `{ event, sessionId, messageId?, title, body }`, plain text, with the body replaced by a generic line when previews are hidden. It names a place, never an action. A client builds its own route from the ids. The web app opens `/s/<sessionId>?m=<messageId>`, which scrolls to that message, loading earlier pages of the chat until it is there. `sessionId` is `""` for a test notification, which opens the app's start. The payload still carries `path`, the old web hash route (`#/s/<id>`), for service workers cached before path routes. It is deprecated: build from the ids. Notifications about one chat may replace each other, but each reminder (`trigger_report`) and ring keeps its own.
+Every delivery channel (Web Push today; APNs and FCM once their adapters exist) carries the same payload: `{ event, sessionId, messageId?, title, body }`, plain text, with the body replaced by a generic line when previews are hidden, and a title an agent wrote for a ring by its chat's name. It names a place, never an action. A client builds its own route from the ids. The web app opens `/s/<sessionId>?m=<messageId>`, which scrolls to that message, loading earlier pages of the chat until it is there. `sessionId` is `""` for a test notification, which opens the app's start. The payload still carries `path`, the old web hash route (`#/s/<id>`), for service workers cached before path routes. It is deprecated: build from the ids. Notifications about one chat may replace each other, but each reminder (`trigger_report`) and ring keeps its own.
 
 ## Versions
 

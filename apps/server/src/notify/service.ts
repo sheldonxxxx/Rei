@@ -13,7 +13,7 @@ import {
   type RegisterChannelRequest,
   type UpdateDeviceNotificationsRequest,
 } from "@rei/protocol";
-import { type AppStore, type OutboxRow, SEEN_SUFFIX } from "../store/store.ts";
+import { type AppStore, type OutboxRow, type QueuedNotifyPayload, SEEN_SUFFIX } from "../store/store.ts";
 import type { Clock } from "../util/clock.ts";
 import { badRequest, HttpError } from "../util/errors.ts";
 import type { Logger } from "../util/log.ts";
@@ -78,9 +78,15 @@ const HIDDEN_BODY: Record<NotifyPayload["event"], string> = {
   ring: "Rei is trying to reach you with an urgent alert.",
 };
 
-/** The payload as sent: unchanged, or with its body replaced when previews are hidden. */
-export function shownPayload(payload: NotifyPayload, preview: boolean): NotifyPayload {
-  return preview ? payload : { ...payload, body: HIDDEN_BODY[payload.event] ?? "Open Rei to see it." };
+/** The payload as sent: unchanged, or with its body (and a title an agent wrote) replaced when previews are hidden. */
+export function shownPayload(queued: QueuedNotifyPayload, preview: boolean): NotifyPayload {
+  const { hiddenTitle, ...payload } = queued;
+  if (preview) return payload;
+  return {
+    ...payload,
+    title: hiddenTitle ?? payload.title,
+    body: HIDDEN_BODY[payload.event] ?? "Open Rei to see it.",
+  };
 }
 
 interface PresenceRow {
@@ -551,7 +557,7 @@ export class NotificationService {
 
   async #deliverRow(row: OutboxRow): Promise<void> {
     const now = this.#now;
-    const rawPayload = JSON.parse(row.payload) as NotifyPayload;
+    const rawPayload = JSON.parse(row.payload) as QueuedNotifyPayload;
     const isRing = rawPayload.ring === true;
     const maxAgeMs = isRing ? RING_DROP_AFTER_MS : DROP_AFTER_MS;
     const remainingMs = row.created_at + maxAgeMs - now;

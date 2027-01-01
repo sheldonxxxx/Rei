@@ -153,4 +153,13 @@ describe("sign-in by code", () => {
     for (const secret of [started.deviceCode, started.userCode, signedIn.body.token as string, "secret-label"])
       expect(logged).not.toContain(secret);
   });
+
+  it("keeps the limit when many devices ask at the same moment", async () => {
+    server = await startSignedIn();
+    const device = { label: "homeserver", kind: "linux" as const };
+    const asked = await Promise.allSettled(
+      Array.from({ length: 30 }, () => server!.host.plane.auth.startDeviceCode(device)),
+    );
+    expect(asked.filter((r) => r.status === "fulfilled")).toHaveLength(DEVICE_CODE_MAX_PENDING);
+  });
 });

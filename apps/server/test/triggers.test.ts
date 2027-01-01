@@ -243,6 +243,40 @@ describe("the scheduler", () => {
     expect(T().store.get(late.id)!.status).toBe("done");
   });
 
+  it("says in the home chat and a notification that a one-time reminder was missed, and only then", async () => {
+    server = await startSignedIn();
+    const once = {
+      kind: "schedule" as const,
+      schedule: {
+        kind: "once" as const,
+        at: new Date(Date.now() + 3_600_000).toISOString().slice(0, 16),
+        timeZone: "UTC",
+      },
+    };
+    const runsBefore = (await detail(server, home())).runs.length;
+    const reminder = make({ name: "Pills", start: once, action: { kind: "notify", message: "Take your pills" } });
+    fireAt(reminder, 3 * 3_600_000);
+    const task = make({ name: "Report", start: once, catchUp: "skip" });
+    fireAt(task, 5 * 60_000);
+    // A repeating one comes round again, so its missed time stays in its history only.
+    const daily = make({ name: "Daily", action: { kind: "notify", message: "Stretch" } });
+    fireAt(daily, 3 * 3_600_000);
+    expect([reminder, task, daily].map((t) => runsOf(t.id)[0]!.reason)).toEqual(["late", "missed", "late"]);
+    const lines = await homeLines();
+    expect(lines.map((l) => [l.triggerName, l.kind])).toEqual([
+      ["Pills", "notify"],
+      ["Report", "notify"],
+    ]);
+    expect(lines[0]!.text).toMatch(/^Missed reminder from .+ \(UTC\): Take your pills$/);
+    expect(lines[1]!.text).toMatch(/^Missed: this was due .+ It will not run again by itself\.$/);
+    const told = plane()
+      .store.db.all<{ request_id: string }>("SELECT request_id FROM outbox WHERE kind = 'notify'")
+      .map((r) => r.request_id);
+    expect(told).toEqual([reminder, task].map((t) => `notify:trigger_report:${runsOf(t.id)[0]!.id}:notify`));
+    // The agent is not woken for it.
+    expect((await detail(server, home())).runs).toHaveLength(runsBefore);
+  });
+
   it("runs now on request, even when paused, and skips as overlap while one is going", async () => {
     server = await startSignedIn();
     const t = make({ action: { kind: "notify", message: "Hello there" } });

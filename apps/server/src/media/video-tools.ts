@@ -5,7 +5,7 @@ import { fitImage } from "@earendil-works/pi-durable/images/fit";
 import { createNodePiImages } from "@earendil-works/pi-durable/images/pi-images/node";
 import { arr, int, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { AttachmentRow, AttachmentService } from "../attachments/service.ts";
-import type { WorkspaceManager } from "../exec/workspaces.ts";
+import { addWorkspaceTaint, type WorkspaceManager } from "../exec/workspaces.ts";
 import { formatAudioMarker } from "../pi/audio-input.ts";
 import { MODEL_ONLY } from "../pi/callers.ts";
 import { policyTool, type ToolCatalog } from "../pi/policy-ext.ts";
@@ -205,6 +205,7 @@ export function createMediaExtension(deps: MediaExtensionDeps): Extension {
             const scratchDir = await backend.scratch(treeId);
             const filePath = await resolveWorkspacePath(env, backend.cwd(treeId), scratchDir, source.id, context);
             sandboxPath = { env, filePath, scratchDir };
+            addWorkspaceTaint(store, treeId, backend.kind, session.id);
           }
 
           const probe = async (): Promise<MediaMetadata> => {
