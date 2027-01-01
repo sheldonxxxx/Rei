@@ -84,6 +84,8 @@ export function embeddingBase(raw: string): string {
 /** Legacy identity default; current provider profiles declare their own context limit. */
 export const CONTEXT_TOKENS = 900;
 export const EMBED_TIMEOUT_MS = 30_000;
+/** How long a search waits for its query: someone is waiting for the answer, and the keyword side has one. */
+export const QUERY_TIMEOUT_MS = 5_000;
 /**
  * How much one call for documents carries, in estimated tokens and inputs. A provider takes time in proportion to the
  * text, so a count alone does not keep a call inside the timeout. A longer input goes alone. The token bound also keeps
@@ -290,7 +292,7 @@ export class Embedder {
     this.#timeoutMs = deps.timeoutMs ?? EMBED_TIMEOUT_MS;
   }
 
-  async #request(path: string, init: { method: string; body?: string }): Promise<unknown> {
+  async #request(path: string, init: { method: string; body?: string }, timeoutMs: number): Promise<unknown> {
     const headers: Record<string, string> = {};
     if (init.body !== undefined) headers["content-type"] = "application/json";
     const key = (await this.#readKey?.())?.trim();
@@ -301,7 +303,7 @@ export class Embedder {
       res = await this.#fetch(`${this.#base}${path}`, {
         ...init,
         headers,
-        signal: AbortSignal.timeout(this.#timeoutMs),
+        signal: AbortSignal.timeout(timeoutMs),
         redirect: "error",
       });
     } catch (error) {
@@ -320,16 +322,13 @@ export class Embedder {
     }
   }
 
-  async #embed(inputs: string[]): Promise<Float32Array[]> {
+  async #embed(inputs: string[], timeoutMs = this.#timeoutMs): Promise<Float32Array[]> {
     if (inputs.length === 0) return [];
-    const json = (await this.#request("/v1/embeddings", {
-      method: "POST",
-      body: JSON.stringify({
-        model: this.apiModel,
-        input: inputs,
-        encoding_format: "float",
-      }),
-    })) as { model?: unknown; data?: { index?: number; embedding?: unknown }[] };
+    const body = JSON.stringify({ model: this.apiModel, input: inputs, encoding_format: "float" });
+    const json = (await this.#request("/v1/embeddings", { method: "POST", body }, timeoutMs)) as {
+      model?: unknown;
+      data?: { index?: number; embedding?: unknown }[];
+    };
     if (json?.model !== undefined && json.model !== this.apiModel)
       throw new EmbedderError("server", "The embedder returned another API model.");
     const data = json?.data;
@@ -406,8 +405,8 @@ export class Embedder {
   }
 
   /** A failure in words for the owner. */
-  #reason(error: EmbedderError): string {
-    if (error.timedOut) return `The embedding provider timed out after ${Math.round(this.#timeoutMs / 1000)} s.`;
+  #reason(error: EmbedderError, timeoutMs = this.#timeoutMs): string {
+    if (error.timedOut) return `The embedding provider timed out after ${Math.round(timeoutMs / 1000)} s.`;
     if (error.status === 401 || error.status === 403)
       return `The embedding provider refused the API key (${error.status}).`;
     if (error.status !== undefined) return `The embedding provider answered with an error (${error.status}).`;
@@ -415,13 +414,18 @@ export class Embedder {
   }
 
   /** Embeds a query with a query prompt (the stored one of a vector set, or the profile's). */
-  async embedQuery(text: string, template: string = this.profile.queryTemplate): Promise<Float32Array> {
+  async embedQuery(
+    text: string,
+    template: string = this.profile.queryTemplate,
+    maxMs: number = QUERY_TIMEOUT_MS,
+  ): Promise<Float32Array> {
+    const timeoutMs = Math.min(maxMs, this.#timeoutMs);
     let vectors: Float32Array[];
     try {
       // biome-ignore lint/suspicious/noTemplateCurlyInString: the profile's literal placeholder, not a JS template.
-      vectors = await this.#embed([this.#clip(template.replace("${q}", () => text))]);
+      vectors = await this.#embed([this.#clip(template.replace("${q}", () => text))], timeoutMs);
     } catch (error) {
-      if (error instanceof EmbedderError) this.observer?.failed(false, this.#reason(error));
+      if (error instanceof EmbedderError) this.observer?.failed(false, this.#reason(error, timeoutMs));
       throw error;
     }
     this.observer?.succeeded(false);
@@ -430,7 +434,7 @@ export class Embedder {
 
   /** Verify actual inference; model discovery is optional in compatible APIs. */
   async probe(): Promise<{ build: string; quant: string }> {
-    await this.embedQuery(HEALTH_INPUT);
+    await this.embedQuery(HEALTH_INPUT, undefined, this.#timeoutMs);
     return { build: this.provider, quant: this.profile.quant };
   }
 

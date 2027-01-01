@@ -47,6 +47,8 @@ const COUNTED_TABLES = [
 ];
 
 const MIRROR_PARALLEL = 4;
+const DUMP_TRIES = 10;
+const DUMP_RETRY_MS = 200;
 
 /** A SQLite database file or the log and index beside it: copied by the database itself, never as a file. */
 const isLiveDatabase = (name: string): boolean => /\.sqlite(-wal|-shm|-journal)?$/.test(name);
@@ -132,7 +134,17 @@ export class BundleWriter implements BundleRunner {
     rmSync(target, { force: true });
     const db = this.#d.db;
     if (!db.backupTo) throw new Error("This database cannot be backed up online.");
-    await db.backupTo(`${target}.partial`);
+    for (let tries = 1; ; tries++) {
+      try {
+        await db.backupTo(`${target}.partial`);
+        break;
+      } catch (error) {
+        // A copy whose first step meets a write under way is refused, and that write is soon done.
+        if (tries >= DUMP_TRIES) throw error;
+        rmSync(`${target}.partial`, { force: true });
+        await new Promise((resolve) => setTimeout(resolve, DUMP_RETRY_MS));
+      }
+    }
     // The copy is a database of its own now: make it independent of any write-ahead log.
     const copy = new DatabaseSync(`${target}.partial`);
     try {

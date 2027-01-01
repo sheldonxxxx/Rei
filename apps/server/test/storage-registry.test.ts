@@ -170,6 +170,18 @@ describe("the object ledger", () => {
     }
   });
 
+  it("looks up what uses an object instead of reading every attachment for each", () => {
+    const f = makeRegistry();
+    try {
+      const plan = f.db.all<{ detail: string }>(
+        "EXPLAIN QUERY PLAN SELECT o.id FROM storage_objects o WHERE NOT EXISTS (SELECT 1 FROM attachments a WHERE a.object_id = o.id)",
+      );
+      expect(plan.map((p) => p.detail).join("\n")).toContain("attachments_object");
+    } finally {
+      f.db.close();
+    }
+  });
+
   it("leaves an upload in flight alone, and reclaims one that was abandoned", () => {
     const f = makeRegistry();
     try {

@@ -2,7 +2,7 @@
 // at objects nothing owns any more. Everything here is safe to run twice and safe to interrupt — the ledger in
 // src/storage/registry.ts is what makes that true, so a failed pass costs a retry, not a file.
 
-import type { Logger } from "../util/log.ts";
+import { classifyError, type Logger } from "../util/log.ts";
 import type { FileObjectStore } from "./file-object-store.ts";
 import { StorageError } from "./file-object-store.ts";
 import type { ObjectRegistry } from "./registry.ts";
@@ -12,6 +12,8 @@ export interface StorageMaintenanceDeps {
   registry: ObjectRegistry;
   objects: FileObjectStore;
   log: Logger;
+  /** Told once an object is gone, to drop copies made of it. */
+  onDeleted?: (objectId: string) => Promise<void>;
 }
 
 export interface DrainResult {
@@ -24,12 +26,14 @@ export class StorageMaintenance {
   readonly #registry: ObjectRegistry;
   readonly #objects: FileObjectStore;
   readonly #log: Logger;
+  readonly #onDeleted: StorageMaintenanceDeps["onDeleted"];
   #draining: Promise<DrainResult> | undefined;
 
   constructor(deps: StorageMaintenanceDeps) {
     this.#registry = deps.registry;
     this.#objects = deps.objects;
     this.#log = deps.log;
+    this.#onDeleted = deps.onDeleted;
   }
 
   /** Delete what the ledger says is due. One pass at a time (a second one would race the first for the same objects). */
@@ -50,6 +54,9 @@ export class StorageMaintenance {
       try {
         await this.#objects.delete(object.object_key);
         this.#registry.markDeleted(object.id);
+        await this.#onDeleted?.(object.id).catch((error: unknown) =>
+          this.#log.warn("storage.copy_cleanup_failed", classifyError(error)),
+        );
         result.deleted++;
       } catch (error) {
         // A refusal (bad key, wrong bucket) is not something to retry forever, but the object still must not be

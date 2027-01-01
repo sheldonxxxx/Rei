@@ -424,7 +424,12 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   // The object store's ledger and its background half: SQLite owns the state, this drains the deletions SQLite has
   // already agreed to. Built here so every caller (faux tests included) gets the same state machine.
   const registry = new ObjectRegistry(db, clock);
-  const storage = new StorageMaintenance({ registry, objects: deps.fileObjects, log });
+  const storage = new StorageMaintenance({
+    registry,
+    objects: deps.fileObjects,
+    log,
+    onDeleted: async (objectId) => deps.media?.forget?.(objectId),
+  });
   const attachments = new AttachmentService(store, deps.fileObjects, registry, workspaces, deps.uploadSpool);
   attachments.maintenance = storage;
   const library = new LibraryService(store, attachments);

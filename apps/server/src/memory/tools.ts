@@ -255,6 +255,9 @@ export function createMemoryWriteExtension(deps: MemoryToolsDeps): Extension {
             memory.lines.suggest({ doc, agentId: session.agent_id, op: "add", text: args.text, sessionId: session.id });
             return ok(SUGGESTED);
           }
+          // Also what makes it safe to run again after a restart: the line it saved the first time is this one.
+          const same = memory.lines.sameLine(doc, session.agent_id, args.text);
+          if (same) return ok(`Already saved [${same.id}].`);
           const { line } = memory.lines.add(
             { doc, agentId: session.agent_id, text: args.text },
             {

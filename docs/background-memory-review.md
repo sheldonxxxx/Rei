@@ -18,7 +18,7 @@ Retry starts both counts again. Later reviews used to wait for Retry, so that an
 
 Memory Review uses the reusable private execution primitive described in ADR-0013. The Node adapter performs online SQLite backup in a worker: 256 MiB maximum, 30-second deadline. Each review has a 60-second execution deadline, at most four model calls/tool rounds, a 128,000-token estimated input ceiling and a 1,536-token estimated output ceiling. Lower model context limits still apply. Oversized contexts fail visibly; they are not silently replaced with a reconstructed message window.
 
-Inherited conversation explains references, but only immutable first-party source entries in the new window authorize changes. Current MemoryLines budgets, global revision CAS, protected user edits, atomic validation and Undo remain authoritative. A revision conflict retries with fresh memory. Successful changes create one grouped overlay after the captured source reply, linking to Activity. Undo refreshes the group. No-change reviews write no memory and create no chip.
+Inherited conversation explains references, but only immutable first-party source entries in the new window authorize changes. Current MemoryLines budgets, global revision CAS, protected user edits, atomic validation and Undo remain authoritative. A memory line the user changed or removed by hand wins over everything said before that change: the review is told which messages those are and may not cite them, and a window with nothing else in it ends without a model call. A revision conflict retries with fresh memory. Successful changes create one grouped overlay after the captured source reply, linking to Activity. Undo refreshes the group. No-change reviews write no memory and create no chip.
 
 ## Data and cutover
 

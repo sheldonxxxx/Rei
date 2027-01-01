@@ -43,6 +43,8 @@ export interface HistoryIndexingDeps {
 
 /** How often the worker and the syncer are woken for work no hook told us about. */
 const RESCAN_MS = 5 * 60_000;
+/** How long searches go without the meaning side after the provider did not answer one of them. */
+const QUERY_PAUSE_MS = 30_000;
 
 /** The same filters, in the shape the search service takes them. SQLite applies them again when the hits are checked. */
 const filtersFor = (f: SearchFilters): RetrievalFilters => ({
@@ -66,6 +68,7 @@ export class HistoryIndexing {
   readonly #index: HistoryIndex;
   readonly #health: EmbedderHealth;
   #healthTimer: unknown;
+  #queriesPausedUntil = 0;
   readonly #retrieval: RetrievalStore | undefined;
   readonly #outbox: RetrievalOutbox | undefined;
   readonly #syncer: RetrievalSyncer | undefined;
@@ -354,6 +357,19 @@ export class HistoryIndexing {
     }
   }
 
+  /** A search's query as a vector. After one that ran out of time, the next ones go without for a moment. */
+  async #embedQuery(embedder: Embedder, query: string, template: string): Promise<Float32Array> {
+    if (this.#clock.now() < this.#queriesPausedUntil)
+      throw new EmbedderError("network", "The embedding provider did not answer a moment ago.");
+    try {
+      return await embedder.embedQuery(query, template);
+    } catch (error) {
+      if (error instanceof EmbedderError && error.timedOut)
+        this.#queriesPausedUntil = this.#clock.now() + QUERY_PAUSE_MS;
+      throw error;
+    }
+  }
+
   /** The vector side: nearest entries to the query in the active generation, valid ones only, best first. */
   async vectorSearch(query: string, filters: SearchFilters): Promise<{ id: number; cosine: number }[]> {
     const embedder = this.#embedder;
@@ -365,7 +381,7 @@ export class HistoryIndexing {
     if (!embedder.compatible(active.set.identity)) return [];
     let q: Float32Array;
     try {
-      q = await embedder.embedQuery(query, active.set.identity.queryTemplate);
+      q = await this.#embedQuery(embedder, query, active.set.identity.queryTemplate);
     } catch (error) {
       if (!(error instanceof EmbedderError)) throw error;
       this.#log.warn("memory.query_embedding_failed", { kind: error.kind });
@@ -391,7 +407,7 @@ export class HistoryIndexing {
     if (!set || !embedder.compatible(set.identity)) return [];
     let q: Float32Array;
     try {
-      q = await embedder.embedQuery(query, set.identity.queryTemplate);
+      q = await this.#embedQuery(embedder, query, set.identity.queryTemplate);
     } catch (error) {
       if (!(error instanceof EmbedderError)) throw error;
       this.#log.warn("memory.query_embedding_failed", { kind: error.kind });
@@ -436,7 +452,7 @@ export class HistoryIndexing {
     return {
       key: semanticKey(identity),
       embedDocuments: (texts) => embedder.embedDocuments(texts, { docTemplate: identity.docTemplate }),
-      embedQuery: (text) => embedder.embedQuery(text, identity.queryTemplate),
+      embedQuery: (text) => this.#embedQuery(embedder, text, identity.queryTemplate),
     };
   }
 

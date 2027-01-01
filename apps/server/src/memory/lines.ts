@@ -17,7 +17,6 @@ import type { AppStore } from "../store/store.ts";
 import { HttpError, notFound } from "../util/errors.ts";
 import { newId } from "../util/ids.ts";
 import { memoryDocTokens } from "./format.ts";
-import { reviewSource } from "./review-source.ts";
 import type { ReviewAuthority, ReviewChange, ReviewResult } from "./review-types.ts";
 import { lineId, parseLineId, type SuggestionRow, toSuggestion } from "./rows.ts";
 
@@ -291,6 +290,12 @@ export class MemoryLines {
     this.#store.addMemoryMessage(actor.chip.sessionId, actor.chip.runId, chipText(change), change.id, { change });
   }
 
+  /** The line that already says exactly this in a document, if one does. */
+  sameLine(doc: MemoryDoc, agentId: AgentId | null, rawText: string): MemoryLine | undefined {
+    const text = normaliseLine(rawText);
+    return this.lines(doc, doc === "agent" ? agentId : null).find((line) => line.text === text);
+  }
+
   /** A new line. Errors: empty, too_long, over_budget, unknown_agent. */
   add(
     input: { doc: MemoryDoc; agentId?: AgentId | null; text: string },
@@ -458,6 +463,26 @@ export class MemoryLines {
     );
   }
 
+  /**
+   * What the user took back or reworded by hand since `at`, in the lines this agent sees: a message said before then must
+   * not bring the old fact back, in any wording. Adding or confirming a line corrects nothing that was said.
+   */
+  correctionsSince(agentId: string, at: number): { was: string; now: string | null }[] {
+    return this.#db
+      .all<{ was: string | null; now: string | null }>(
+        `SELECT CASE WHEN undone_at IS NULL THEN before_text ELSE after_text END AS was,
+                CASE WHEN undone_at IS NULL THEN after_text ELSE before_text END AS now
+         FROM memory_changes
+         WHERE (doc = 'profile' OR agent_id = ?)
+           AND ((by = 'user' AND op IN ('replace', 'remove') AND at >= ?) OR (op <> 'confirm' AND undone_at >= ?))
+         ORDER BY seq`,
+        agentId,
+        at,
+        at,
+      )
+      .map((c) => ({ was: c.was ?? "", now: c.now }));
+  }
+
   /** A restricted atomic batch. Authority and the revision come only from the private background job. */
   applyReviewChanges(authority: ReviewAuthority, raw: unknown): ReviewResult {
     const fail = (code: string): ReviewResult => ({
@@ -472,31 +497,10 @@ export class MemoryLines {
       return this.#store.tx(() => {
         if (authority.revision !== this.revision()) return fail("CAS_CONFLICT");
         if (!this.#store.agents.getAgent(authority.agentId)) return fail("UNKNOWN_AGENT");
-        if (
-          authority.jobId &&
-          !authority.validateSources &&
-          !this.#db.get(
-            "SELECT 1 FROM memory_review_jobs WHERE source_run_id = ? AND agent_id = ? AND status = 'running'",
-            authority.jobId,
-            authority.agentId,
-          )
-        )
-          return fail("JOB_NOT_RUNNING");
         if (!Array.isArray(raw) || raw.length > 32) return fail("INVALID_FORMAT");
         const allowed = new Map(authority.sources.map((s) => [s.id, s]));
         // Recheck the exact words and provenance at commit time, including deletions during inference.
-        if (authority.validateSources && !authority.validateSources()) return fail("STALE_SOURCE");
-        for (const source of authority.validateSources ? [] : authority.sources) {
-          const current = reviewSource(this.#store, source.runId);
-          if (
-            !current ||
-            current.id !== source.id ||
-            current.sessionId !== source.sessionId ||
-            current.agentId !== authority.agentId ||
-            current.text !== source.text
-          )
-            return fail("STALE_SOURCE");
-        }
+        if (!authority.validateSources()) return fail("STALE_SOURCE");
         const now = this.#store.clock.now();
         const before = [...this.lines("profile", null), ...this.lines("agent", authority.agentId)];
         const simulated = new Map(before.map((l) => [l.id, { ...l }]));
@@ -517,12 +521,6 @@ export class MemoryLines {
             return fail("INVALID_FORMAT");
           const source = allowed.get(c.sourceMessageId);
           if (!source || source.agentId !== authority.agentId) return fail("UNAUTHORIZED_SOURCE");
-          const corrected = this.#db.get(
-            "SELECT 1 FROM memory_changes WHERE (doc = 'profile' OR agent_id = ?) AND (by = 'user' OR undone_at IS NOT NULL) AND (at >= ? OR undone_at >= ?) LIMIT 1",
-            authority.agentId,
-            source.createdAt,
-            source.createdAt,
-          );
           const existing = typeof c.id === "string" ? simulated.get(c.id) : undefined;
           if (c.op === "add") {
             if (c.id !== undefined) return fail("INVALID_FORMAT");
@@ -534,7 +532,8 @@ export class MemoryLines {
             if (c.op !== "confirm" && existing.source && authority.isLaterSource?.(existing.source.messageId))
               return fail("NEWER_SOURCE");
           }
-          if (corrected) return fail("USER_CORRECTION");
+          if (this.correctionsSince(authority.agentId, source.createdAt).length > 0)
+            return { ...fail("USER_CORRECTION"), sourceMessageId: source.id };
           if (c.op === "add" || c.op === "replace") {
             if (typeof c.text !== "string") return fail("INVALID_FORMAT");
             if (
@@ -674,13 +673,7 @@ export class MemoryLines {
           for (const seq of touched) this.#refreshChips(seq);
           this.#store.events.append(GLOBAL_STREAM, { type: "memory.changed", what: "lines" });
         }
-        authority.commitOutcome?.(touched.length > 0);
-        if (authority.jobId && !authority.commitOutcome)
-          this.#db.run(
-            "UPDATE memory_review_jobs SET status = 'done', finished_at = ?, diagnostic = NULL WHERE source_run_id = ?",
-            now,
-            authority.jobId,
-          );
+        authority.commitOutcome(touched.length > 0);
         return { ok: true, applied: touched.length > 0, revision: this.revision(), remaining };
       });
     } catch {
@@ -727,6 +720,16 @@ export class MemoryLines {
         if (!line || line.removed_at !== null) throw notFound("No such line.");
       }
       const text = input.op === "remove" ? null : this.#text(input.text ?? "");
+      // Asked again (a tool that runs again after a restart), it is the same suggestion.
+      const same = this.#db.get<{ id: string }>(
+        "SELECT id FROM memory_suggestions WHERE status = 'pending' AND session_id = ? AND op = ? AND doc = ? AND line_seq IS ? AND text IS ?",
+        input.sessionId,
+        input.op,
+        input.doc,
+        line?.seq ?? null,
+        text,
+      );
+      if (same) return this.suggestion(same.id)!;
       const id = newId("sug", this.#store.clock.now());
       this.#db.run(
         "INSERT INTO memory_suggestions (id, doc, agent_id, op, line_seq, current_text, text, session_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)",

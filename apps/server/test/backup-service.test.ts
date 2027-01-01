@@ -120,6 +120,8 @@ describe("BackupService: the repository", () => {
     expect(await code(s.setRepository({ mode: "create", confirmed: true }))).toBe("bad_request");
     const password = await s.generatePassword();
     expect(password).toMatch(/^[a-z2-7]{8}(-[a-z2-7]{8}){3}$/);
+    // Asked for again in another window: the same one, so whichever was written down opens the repository.
+    expect(await s.generatePassword()).toBe(password);
     expect(s.settings().repository).toBe("pending");
     // nothing readable in the database
     const meta = fx.db.all<{ value: string }>("SELECT value FROM meta");

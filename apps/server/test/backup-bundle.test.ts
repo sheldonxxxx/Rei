@@ -76,6 +76,20 @@ describe("BundleWriter", () => {
     }
   });
 
+  it("tries again when the copy is refused because a write is under way", async () => {
+    fx = backupFixture();
+    fx.store.metaSet("probe", "yes");
+    const { backupTo } = fx.db;
+    let refused = 0;
+    fx.db.backupTo = async (target) => {
+      if (refused++ < 2) throw new Error("not an error");
+      await backupTo!(target);
+    };
+    await writer(fx).write("manual");
+    expect(refused).toBe(3);
+    expect(existsSync(join(fx.stagingDir, "bundle", "db", "app.sqlite"))).toBe(true);
+  });
+
   it("leaves the run that is writing the copy out of it, so a restored stack does not start with a failed backup", async () => {
     fx = backupFixture();
     fx.db.run("INSERT INTO backup_runs (id, trigger, status, started_at) VALUES ('bk_now', 'manual', 'running', ?)", 1);

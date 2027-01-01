@@ -53,6 +53,9 @@ describe("the memory tools in a chat you are in", () => {
       undoable: true,
       undoneAt: null,
     });
+    // Asked for again (also by a tool call that runs again after a restart), it is the same line.
+    expect(toolOutputs(await talk(id, add("  Prefers aisle   seats "))).join()).toContain("Already saved [m1]");
+    expect(await texts()).toEqual(["Prefers aisle seats"]);
     const line = (await lines()).profile[0]!;
     const userMessage = d.messages.find((m) => m.role === "user")!;
     expect(line.source).toMatchObject({ sessionId: id, messageId: userMessage.id });

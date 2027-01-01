@@ -24,8 +24,8 @@ import { canonicalProfile } from "../policy/decision.ts";
 import type { AppStore, SessionRow } from "../store/store.ts";
 import type { MemoryLines } from "./lines.ts";
 import { REVIEW_RULES } from "./review-rules.ts";
+import { UPDATE_MEMORY_TOOL } from "./review-tool.ts";
 import type { ReviewAuthority, ReviewSource } from "./review-types.ts";
-import { UPDATE_MEMORY_TOOL } from "./reviewer.ts";
 
 interface SourceRow {
   seq: number;
@@ -57,6 +57,7 @@ const INSTRUCTIONS = [
   "Privately review inherited conversation for durable, useful User Memory and this agent's Agent Memory.",
   "No new memory is expected unless supported by new first-party user evidence in the supplied review window. Earlier conversation and current memory only help interpret and deduplicate.",
   "When laterReviewed is true, the conversation goes on past the review window and its later messages were already reviewed. Where a later message changes, corrects or takes back something in the window, the later message wins: do not save or restore the older fact.",
+  "A source with corrected: true was said before the user changed memory by hand (corrections lists what a line said and what it says now, null when it was removed). The change wins: never cite that source, and use it only to understand the others.",
   REVIEW_RULES,
   "Either call finish_review with outcome no_changes, or call update_memory once with an atomic nonempty batch. Invalid batches may be repaired. Text alone is not completion.",
 ].join("\n");
@@ -69,6 +70,8 @@ const requiresMemoryApproval = (session: Pick<SessionRow, "profile" | "taint">):
   canonicalProfile(session.profile) === "strict" && (JSON.parse(session.taint) as TaintLabel[]).includes("external");
 
 class NoVisibleSources extends Error {}
+/** The user changed memory by hand after everything in the window was said: there is nothing left to learn from it. */
+class AllCorrected extends Error {}
 
 export class BackgroundMemoryReview {
   readonly #d: Deps;
@@ -451,11 +454,14 @@ export class BackgroundMemoryReview {
             });
           }
           if (!sources.length) throw new NoVisibleSources();
+          const corrected = new Set(
+            sources.filter((s) => lines.correctionsSince(job.agent_id, s.createdAt).length > 0).map((s) => s.id),
+          );
+          if (corrected.size === sources.length) throw new AllCorrected();
           authority = {
             agentId: job.agent_id,
             revision: lines.revision(),
             sources,
-            jobId: job.id,
             validateSources: valid,
             isLaterSource,
             commitOutcome: complete,
@@ -469,7 +475,14 @@ export class BackgroundMemoryReview {
             revision: authority.revision,
             memory,
             ...(laterCut === undefined ? {} : { laterReviewed: true }),
-            sources: sources.map((s) => ({ sourceMessageId: s.id, text: s.text })),
+            ...(corrected.size > 0
+              ? { corrections: lines.correctionsSince(job.agent_id, Math.min(...sources.map((s) => s.createdAt))) }
+              : {}),
+            sources: sources.map((s) => ({
+              sourceMessageId: s.id,
+              text: s.text,
+              ...(corrected.has(s.id) ? { corrected: true } : {}),
+            })),
           });
         },
       });
@@ -480,11 +493,15 @@ export class BackgroundMemoryReview {
         throw new Error(lastDiagnostic);
       return outcome;
     } catch (error) {
-      if (error instanceof NoVisibleSources || (error instanceof Error && error.message === "NO_VISIBLE_SOURCES")) {
+      if (
+        error instanceof AllCorrected ||
+        error instanceof NoVisibleSources ||
+        (error instanceof Error && error.message === "NO_VISIBLE_SOURCES")
+      ) {
         return {
           status: "no_changes",
           result: {
-            skipped: "edited_away",
+            skipped: error instanceof AllCorrected ? "corrected" : "edited_away",
             sourceRunId: payload.sourceRunId,
             cut: payload.cut,
             through: payload.through,

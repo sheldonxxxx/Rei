@@ -1,5 +1,6 @@
 import type { SessionsResponse } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
+import { GLOBAL_STREAM } from "../src/store/events.ts";
 import type { Reply } from "./helpers/client.ts";
 import { startSignedIn, type TestServer } from "./helpers/server.ts";
 import { chat, homeChat } from "./helpers/sessions.ts";
@@ -11,6 +12,17 @@ afterEach(async () => {
 });
 
 describe("progressive session history", () => {
+  it("tells of a changed row at once, also outside a transaction", async () => {
+    server = await startSignedIn();
+    const store = server.host.plane.store;
+    const id = await chat(server);
+    const seen: string[] = [];
+    const stop = store.events.subscribe(GLOBAL_STREAM, (e) => seen.push(e.type));
+    store.touchSession(id, "Another version");
+    expect(seen).toContain("session.upserted");
+    stop();
+  });
+
   it("pages tied timestamps without duplicates, excludes hidden runs, and keeps direct metadata lookup", async () => {
     server = await startSignedIn();
     const store = server.host.plane.store;

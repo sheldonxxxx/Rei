@@ -18,6 +18,14 @@ describe("history relevance", () => {
     expect(search("what is my", "what is my", 0.99)).toEqual([]);
     expect(search("football team", "The notebook is teal.", 0.29)).toEqual([]);
   });
+  it("finds a common word that is searched for by itself, and only where it is", () => {
+    for (const q of ["May", "history", "search", "who"]) {
+      expect(search(q, `About ${q} and more`)[0]?.relevance).toBe("match");
+      expect(search(q, "Nothing of the kind", 0.9)).toEqual([]);
+    }
+    expect(search("search history", "The search history page")[0]?.relevance).toBe("match");
+    expect(search("search history", "The history page", 0.9)).toEqual([]);
+  });
   it("keeps distinctive single words, complete topics, and one-character CJK queries", () => {
     for (const [q, text] of [
       ["kumquat", "We bought kumquat jam."],

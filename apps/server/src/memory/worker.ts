@@ -247,7 +247,9 @@ export class IndexWorker {
       );
       await this.#keep(target, pending, vectors);
     } catch (error) {
-      if (!(error instanceof EmbedderError) || error.kind !== "client") return this.#fail(error);
+      // The vectors were made and could not be stored: that is the search service's trouble, not the model's.
+      if (!(error instanceof EmbedderError)) return this.#retrievalFail(error);
+      if (error.kind !== "client") return this.#fail(error);
       // The server refused this batch (an input it will not take). Find the one it refuses; the rest goes in.
       for (const p of pending) {
         try {

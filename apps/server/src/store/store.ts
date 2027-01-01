@@ -53,16 +53,6 @@ import { parseWorkspace } from "./workspace.ts";
 
 export const MAX_MESSAGE_CHARS = 32_000;
 
-/** An input queued for admission (see `AppStore.queueAdmission`); the fields of `ConversationCommands.admit`. */
-/** What started a run that completed. */
-export interface FinishedInput {
-  role: string;
-  text: string;
-  /** Written by another session's agent. */
-  fromSession: boolean;
-  createdAt: number;
-}
-
 /** Reads a session's transcript (Pi's entries as chat items). */
 export interface ConversationReader {
   /** The newest window of items (or the page before a cursor). */
@@ -270,12 +260,6 @@ export class AppStore {
   onTriggerRunFinished: ((triggerRunId: string) => void) | undefined;
   /** Set by chat titles: a run completed (after the commit). */
   onRunFinished: ((runId: string) => void) | undefined;
-  readonly #runFinishedListeners = new Set<(runId: string, input: FinishedInput) => void>();
-  /** Called after a run completed, with what started it (the memory review reads the user's words from here). */
-  addRunFinishedListener(listener: (runId: string, input: FinishedInput) => void): () => void {
-    this.#runFinishedListeners.add(listener);
-    return () => this.#runFinishedListeners.delete(listener);
-  }
   #txDepth = 0;
   #after: (() => void)[] = [];
 
@@ -548,6 +532,10 @@ export class AppStore {
       if (this.agents.defaultAgentId() === agentId)
         throw new HttpError(409, "default_agent", "The default agent can't be deleted.");
       const now = this.clock.now();
+      this.db.run(
+        "DELETE FROM trigger_run_events WHERE run_id IN (SELECT r.id FROM trigger_runs r JOIN triggers t ON t.id = r.trigger_id WHERE t.agent_id = ?)",
+        agentId,
+      );
       this.db.run("DELETE FROM trigger_runs WHERE trigger_id IN (SELECT id FROM triggers WHERE agent_id = ?)", agentId);
       const triggers = this.db.run("DELETE FROM triggers WHERE agent_id = ?", agentId).changes;
       this.db.run("DELETE FROM grants WHERE agent_id = ?", agentId);
@@ -1850,18 +1838,6 @@ export class AppStore {
       if (status === "completed")
         this.afterCommit(() => {
           this.onRunFinished?.(run.id);
-          for (const listener of this.#runFinishedListeners) {
-            try {
-              listener(run.id, {
-                role: input.role,
-                text: input.text,
-                fromSession: input.fromSession === true,
-                createdAt: input.createdAt ?? run.created_at,
-              });
-            } catch {
-              /* Background observers cannot interfere with a completed reply. */
-            }
-          }
         });
       if (run.assigned_by) {
         // Pi can settle several assigned inputs with the same answer, and can finish an earlier answer while a later
@@ -2120,6 +2096,11 @@ export class AppStore {
 
   /** Recomputes status, bumps updatedAt, optionally sets the preview, and emits `session.upserted` on both streams. */
   touchSession(sessionId: string, preview?: string): void {
+    // In a transaction of its own when the caller has none, so the event goes out now and not with some later write.
+    this.tx(() => this.#touchSession(sessionId, preview));
+  }
+
+  #touchSession(sessionId: string, preview: string | undefined): void {
     const row = this.sessions.getSessionRow(sessionId);
     if (!row) return;
     const active = this.runs.nonTerminal(sessionId).length;

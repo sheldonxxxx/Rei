@@ -4,7 +4,8 @@ import { tool } from "./helpers/approvals.ts";
 import { until } from "./helpers/client.ts";
 import { FakeEmbedder, withEmbedder } from "./helpers/fake-embedder.ts";
 import { historyState } from "./helpers/history.ts";
-import { startSignedIn, type TestServer } from "./helpers/server.ts";
+import { FakeRetrieval, RetrievalDown } from "./helpers/retrieval.ts";
+import { startSignedIn, TestClock, type TestServer } from "./helpers/server.ts";
 import { chat, detail, say, settled } from "./helpers/sessions.ts";
 
 let server: (TestServer & { totpSecret: string }) | undefined;
@@ -177,6 +178,52 @@ describe("meaning search with an embedder", () => {
     await until(async () => (await index()).state === "ready", 10_000, "state ready");
     const again = await index();
     expect(again.embedded).toBe(again.entries);
+  });
+
+  it("does not keep a search waiting for a provider that hangs, and asks it again after a moment", async () => {
+    const fake = new FakeEmbedder();
+    let hangs = false;
+    let asked = 0;
+    const options = withEmbedder(fake);
+    const fetchOrHang: typeof fetch = (input, init) => {
+      if (!hangs) return fake.fetch(input, init);
+      asked++;
+      // Until the caller gives up.
+      const { signal } = init!;
+      return new Promise((_resolve, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)));
+    };
+    server = await startSignedIn({
+      ...options,
+      memory: { ...options.memory, fetch: fetchOrHang },
+      clock: new TestClock(),
+    });
+    const id = await chat(server);
+    await talk(id, "Alpha one is about pelicans");
+    await memory().history.settle();
+    hangs = true;
+    const started = performance.now();
+    expect((await search("pelicans")).hits[0]!.vectorRank).toBeNull();
+    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(asked).toBe(1);
+    expect((await search("pelicans")).hits[0]!.vectorRank).toBeNull();
+    expect(asked).toBe(1);
+    hangs = false;
+    server.clock.advance(31_000);
+    expect((await search("pelicans")).hits.some((h) => h.vectorRank !== null)).toBe(true);
+  }, 20_000);
+
+  it("says the search service failed when it refuses vectors the provider made", async () => {
+    const fake = new FakeEmbedder();
+    const retrieval = new FakeRetrieval();
+    server = await startSignedIn({ ...withEmbedder(fake), retrieval });
+    const upsert = retrieval.upsert.bind(retrieval);
+    retrieval.upsert = async (collection, points) => {
+      if (points.some((p) => p.vector)) throw new RetrievalDown("upsert refused");
+      await upsert(collection, points);
+    };
+    await talk(await chat(server), "Alpha one is about pelicans");
+    await until(async () => (await index()).lastError !== null, 10_000, "the failure");
+    expect((await index()).lastError).toBe("upsert refused");
   });
 
   it("rebuilds vectors explicitly and keeps serving from the old set meanwhile", async () => {
