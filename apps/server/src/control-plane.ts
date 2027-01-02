@@ -210,6 +210,11 @@ export interface WebHostOptions {
 /** Host-provided pieces: the only things that touch the operating system. */
 export interface ControlPlaneDeps {
   images?: ImageWorker;
+  voice?: {
+    models(signal?: AbortSignal): Promise<import("@rei/protocol").VoiceModel[]>;
+    wsUrl(): string;
+    token(): Promise<string | undefined>;
+  };
   media?: MediaWorker;
   db: Db;
   /**
@@ -294,6 +299,8 @@ export interface ControlPlane {
   browser: { service: BrowserService; takeovers: TakeoverService; live: LiveHub } | undefined;
   /** Device location requests for `get_location`. */
   location: LocationService;
+  /** Gateway voice transcription client (undefined when no gateway is configured). */
+  voice: ControlPlaneDeps["voice"];
   /** The profile docs, the history index and search. */
   memory: MemoryService;
   /** Knowledge: shared long-term pages. */
@@ -884,6 +891,11 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
   const app = createApp({
     backup,
     ...(deps.images ? { images: deps.images } : {}),
+    ...(deps.voice
+      ? { voice: { models: (signal) => deps.voice!.models(signal) } }
+      : config.mode === "faux"
+        ? { voice: { models: async () => [], faux: true } }
+        : {}),
     ...(eventReceiver ? { events: eventReceiver } : {}),
     ...(eventSources ? { eventSources } : {}),
     plugins,
@@ -949,6 +961,7 @@ export async function createControlPlane(deps: ControlPlaneDeps): Promise<Contro
     workspaces,
     browser,
     location: locationService,
+    voice: deps.voice,
     memory,
     knowledge,
     knowledgeMcpTokens,

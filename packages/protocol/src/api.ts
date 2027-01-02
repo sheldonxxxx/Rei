@@ -254,6 +254,28 @@ export interface UpdateImageSettingsRequest {
 }
 
 /**
+ * GET /api/settings/voice (Settings → Providers → Transcription → Voice input). `voiceModel` null: automatic (prefer
+ * streaming live models, then batch transcription). `language` empty string: auto-detect. `models` is what the gateway
+ * offers now.
+ */
+export interface VoiceSettings {
+  voiceModel: string | null;
+  mode: import("./gateway.ts").VoiceMode;
+  language: string;
+  vocabulary: string[];
+  autoSend: boolean;
+  models: import("./gateway.ts").VoiceModel[];
+}
+/** PUT /api/settings/voice: any subset of fields. Answers the new VoiceSettings. */
+export interface UpdateVoiceSettingsRequest {
+  voiceModel?: string | null;
+  mode?: import("./gateway.ts").VoiceMode;
+  language?: string;
+  vocabulary?: string[];
+  autoSend?: boolean;
+}
+
+/**
  * GET/PUT /api/settings/time-zone: the user's IANA time zone (Settings > General). The browser saves its own zone the first
  * time the app opens; `null` means no zone has been saved yet.
  */

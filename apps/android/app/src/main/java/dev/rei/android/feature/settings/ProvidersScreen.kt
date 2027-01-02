@@ -38,12 +38,13 @@ enum class ProviderSection(@StringRes val titleRes: Int) {
     Chat(R.string.settings_providers_section_chat),
     Embeddings(R.string.settings_providers_section_embeddings),
     Search(R.string.settings_providers_section_search),
+    Voice(R.string.settings_providers_section_voice),
 }
 
 /**
- * Providers: where models come from. Chat connections, the embedding connection that Memory search uses, and the web search
- * providers, each its own screen. Keys and tokens are write-only: they travel in the request that saves them and are never
- * shown again.
+ * Providers: where models come from. Chat connections, the embedding connection that Memory search uses, web search
+ * providers, and voice input defaults, each its own screen. Keys and tokens are write-only: they travel in the request
+ * that saves them and are never shown again.
  */
 @Composable
 fun ProvidersScreen(onOpenSection: (ProviderSection) -> Unit, onBack: () -> Unit) {
@@ -51,7 +52,8 @@ fun ProvidersScreen(onOpenSection: (ProviderSection) -> Unit, onBack: () -> Unit
         SettingsGroup {
             SettingsRow(stringResource(R.string.settings_providers_section_chat), icon = ReiIcons.Globe, summary = stringResource(R.string.settings_providers_chat_summary), onClick = { onOpenSection(ProviderSection.Chat) }, dividerBelow = true, trailing = { SettingsChevron() })
             SettingsRow(stringResource(R.string.settings_providers_section_embeddings), icon = ReiIcons.Memory, summary = stringResource(R.string.settings_providers_embeddings_summary), onClick = { onOpenSection(ProviderSection.Embeddings) }, dividerBelow = true, trailing = { SettingsChevron() })
-            SettingsRow(stringResource(R.string.settings_providers_section_search), icon = ReiIcons.Search, summary = stringResource(R.string.settings_providers_search_summary), onClick = { onOpenSection(ProviderSection.Search) }, trailing = { SettingsChevron() })
+            SettingsRow(stringResource(R.string.settings_providers_section_search), icon = ReiIcons.Search, summary = stringResource(R.string.settings_providers_search_summary), onClick = { onOpenSection(ProviderSection.Search) }, dividerBelow = true, trailing = { SettingsChevron() })
+            SettingsRow(stringResource(R.string.settings_providers_section_voice), icon = ReiIcons.Mic, summary = stringResource(R.string.settings_providers_voice_summary), onClick = { onOpenSection(ProviderSection.Voice) }, trailing = { SettingsChevron() })
         }
     }
 }

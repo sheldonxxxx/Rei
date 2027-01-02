@@ -20,6 +20,12 @@ struct Composer: View {
   @State private var pickerRegion = ComposerPickerRegion()
   @State private var listRegion = ComposerPickerRegion()
   @State private var pickerMonitor: Any?
+  @State private var voice: VoiceSession?
+  @State private var voiceCursor = 0
+  @State private var voiceAutoSend = false
+  @State private var voiceLanguage = ""
+  @State private var voiceVocabulary: [String] = []
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var text: String { model.drafts[id] ?? "" }
   private var mentions: [Value] { model.mentions[id] ?? [] }
@@ -30,6 +36,9 @@ struct Composer: View {
   var body: some View {
     VStack(spacing: 4) {
       box
+      if let voiceError = voice?.error {
+        voiceErrorRow(voiceError)
+      }
       toolbar
     }
     .frame(maxWidth: ChatMetrics.column)
@@ -51,8 +60,26 @@ struct Composer: View {
     .padding(.trailing, Scroller<EmptyView>.gutter)
     .background(ComposerPickerRegionProbe(region: pickerRegion))
     .disabled(!model.connected)
-    .onAppear { focusToken = UUID() }
-    .onDisappear { stopPickerMonitor() }
+    .onAppear {
+      focusToken = UUID()
+      ensureVoiceSession()
+    }
+    .onDisappear {
+      stopPickerMonitor()
+      voice?.teardown()
+    }
+    .onChange(of: id) {
+      voice?.teardown()
+      voice = nil
+      ensureVoiceSession()
+    }
+    .task(id: id) {
+      if let s = try? await model.api.call("settings/voice") {
+        voiceAutoSend = s["autoSend"].flag
+        voiceLanguage = s["language"].text
+        voiceVocabulary = s["vocabulary"].list.map(\.text).filter { !$0.isEmpty }
+      }
+    }
     .onChange(of: room.focusComposer) { focusToken = UUID() }
     .onChange(of: model.working) { if !model.working { focusToken = UUID() } }
     .onChange(of: room.restore?.id) { restoreDraft() }
@@ -127,26 +154,189 @@ struct Composer: View {
         .buttonStyle(.plain).foregroundStyle(Ink.support)
         .accessibilityLabel("Add").help("Attach files or add context (@ to mention, / for skills)")
         ZStack(alignment: .topLeading) {
-          if text.isEmpty {
-            Text("Message \(model.agent?.name ?? "Rei")").lineLimit(1)
-              .font(.system(size: 16)).foregroundStyle(Ink.support).padding(.leading, 5).padding(.top, 2)
-              .allowsHitTesting(false).accessibilityHidden(true)
+          if voice?.active == true {
+            voicePreviewText
+          } else {
+            if text.isEmpty {
+              Text("Message \(model.agent?.name ?? "Rei")").lineLimit(1)
+                .font(.system(size: 16)).foregroundStyle(Ink.support).padding(.leading, 5).padding(.top, 2)
+                .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            ComposerTextView(
+              text: text, mentions: mentions, cursor: $cursor, focusToken: focusToken, changed: edited, key: key)
           }
-          ComposerTextView(
-            text: text, mentions: mentions, cursor: $cursor, focusToken: focusToken, changed: edited, key: key)
         }
         .padding(.vertical, 5.5)
-        if view.busy { stopButton }
-        if !view.busy || hasDraft { sendButton }
+        if let voice, voice.active {
+          voiceControls(voice)
+        } else {
+          micButton
+          if view.busy { stopButton }
+          if !view.busy || hasDraft { sendButton }
+        }
       }
     }
     .padding(8)
     .background(Ink.card, in: Self.boxShape)
-    .overlay { Self.boxShape.strokeBorder(Ink.control).allowsHitTesting(false) }
+    .overlay {
+      Self.boxShape.strokeBorder(
+        voice?.active == true ? Ink.accent : Ink.control,
+        lineWidth: voice?.active == true ? 1.5 : 1
+      ).allowsHitTesting(false)
+    }
     .background {
       Button("Send With the Other Choice") { submit(flip: true) }
-        .keyboardShortcut(.return, modifiers: .command).disabled(!canSend || room.edit != nil)
+        .keyboardShortcut(.return, modifiers: .command).disabled(!canSend || room.edit != nil || voice?.active == true)
         .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+      if voice?.active == true {
+        Button("Cancel Dictation") { voice?.cancel() }
+          .keyboardShortcut(.escape, modifiers: [])
+          .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+        Button("Stop Dictating") { voice?.stop() }
+          .keyboardShortcut(.return, modifiers: [])
+          .opacity(0).allowsHitTesting(false).accessibilityHidden(true)
+      }
+    }
+  }
+
+  private var voicePreviewText: some View {
+    let ns = text as NSString
+    let safeStart = max(0, min(voiceCursor, ns.length))
+    let before = ns.substring(to: safeStart)
+    let after = ns.substring(from: safeStart)
+    let activeVoice = voice
+    let preview: String = {
+      guard let activeVoice else { return "Listening…" }
+      switch activeVoice.status {
+      case .connecting: return "Connecting…"
+      case .finalizing: return activeVoice.interimText.isEmpty ? "Finalizing…" : activeVoice.interimText
+      case .listening:
+        return activeVoice.interimText.isEmpty ? (activeVoice.streaming ? "Listening…" : "Recording…") : activeVoice.interimText
+      case .idle: return ""
+      }
+    }()
+    let needLead = !before.isEmpty && !(before.last?.isWhitespace ?? false)
+    let needTrail = !after.isEmpty && !(after.first?.isWhitespace ?? false)
+    return (Text(before).foregroundStyle(Ink.primary)
+      + Text("\(needLead ? " " : "")\(preview)\(needTrail ? " " : "")").foregroundStyle(Ink.support)
+      + Text(after).foregroundStyle(Ink.primary))
+      .font(.system(size: 16))
+      .padding(.leading, 5).padding(.top, 2)
+      .frame(maxWidth: .infinity, minHeight: 24, alignment: .topLeading)
+      .accessibilityLabel("Live voice preview")
+  }
+
+  private var micButton: some View {
+    Button {
+      ensureVoiceSession()
+      voice?.engine = LocalVoicePreferences.useOnDevice ? .onDevice : .server
+      voice?.language = voiceLanguage
+      voice?.vocabulary = voiceVocabulary
+      voiceCursor = cursor
+      picker = nil
+      voice?.clearError()
+      Task { await voice?.start() }
+    } label: {
+      Image(systemName: "mic").font(.system(size: 15))
+        .foregroundStyle(Ink.support)
+        .frame(width: 34, height: 34).contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .disabled(compacting || model.working)
+    .accessibilityLabel("Dictate").help("Dictate")
+  }
+
+  private func voiceControls(_ voice: VoiceSession) -> some View {
+    HStack(spacing: 6) {
+      HStack(spacing: 2) {
+        ForEach([0.45, 0.9, 0.7, 0.5], id: \.self) { weight in
+          let height = reduceMotion ? 8.0 : max(4.0, min(16.0, 4.0 + voice.level * 12.0 * weight))
+          RoundedRectangle(cornerRadius: 1)
+            .fill(Ink.accent)
+            .frame(width: 2, height: height)
+        }
+      }
+      .padding(.horizontal, 2)
+      .accessibilityHidden(true)
+      Text(VoiceWire.formatElapsed(voice.elapsedMs))
+        .font(.caption.monospacedDigit())
+        .foregroundStyle(Ink.support)
+      Button {
+        voice.cancel()
+      } label: {
+        Image(systemName: "xmark").font(.system(size: 12, weight: .medium))
+          .foregroundStyle(Ink.support)
+          .frame(width: 30, height: 30).contentShape(Circle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Cancel dictation").help("Cancel dictation (Esc)")
+      Button {
+        voice.stop()
+      } label: {
+        Image(systemName: "stop.fill").font(.system(size: 12))
+          .foregroundStyle(Ink.canvas)
+          .frame(width: 34, height: 34).background(Ink.accent, in: Circle()).contentShape(Circle())
+      }
+      .buttonStyle(.plain)
+      .disabled(voice.status == .finalizing)
+      .accessibilityLabel("Stop dictating")
+      .help(voice.status == .finalizing ? "Finalizing…" : "Stop dictating (Return)")
+    }
+  }
+
+  private func voiceErrorRow(_ message: String) -> some View {
+    HStack(spacing: 8) {
+      Image(systemName: "exclamationmark.triangle.fill")
+        .font(.caption).foregroundStyle(Ink.error)
+      Text(message)
+        .font(.caption).foregroundStyle(Ink.error)
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 4)
+      if voice?.keepablePreview != nil {
+        Button("Keep preview") {
+          voice?.keepPreview()
+        }
+        .buttonStyle(.plain).font(.caption.weight(.medium)).foregroundStyle(Ink.accent)
+      }
+      Button {
+        voice?.clearError()
+      } label: {
+        Image(systemName: "xmark").font(.caption2).foregroundStyle(Ink.support)
+          .frame(width: 20, height: 20).contentShape(Circle())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel("Dismiss voice error")
+    }
+    .padding(.horizontal, 12).padding(.vertical, 6)
+    .background(Ink.error.opacity(0.1), in: RoundedRectangle(cornerRadius: 12))
+  }
+
+  private func ensureVoiceSession() {
+    if voice?.sessionID == id { return }
+    voice = VoiceSession(
+      api: model.api,
+      sessionID: id,
+      engine: LocalVoicePreferences.useOnDevice ? .onDevice : .server,
+      language: voiceLanguage,
+      vocabulary: voiceVocabulary
+    ) { spoken in
+      let currentText = model.drafts[id] ?? ""
+      let currentMentions = model.mentions[id] ?? []
+      let ns = currentText as NSString
+      let pos = max(0, min(voiceCursor, ns.length))
+      let spliced = ChatDraftText.spliceVoice(currentText, pos, pos, spoken)
+      guard !spliced.isEmpty else {
+        focusToken = UUID()
+        return
+      }
+      let edit = ChatDraftText.replace(currentText, currentMentions, pos, pos, spliced)
+      model.drafts[id] = edit.text.isEmpty ? nil : edit.text
+      model.mentions[id] = edit.mentions.isEmpty ? nil : edit.mentions
+      cursor = edit.cursor
+      focusToken = UUID()
+      if voiceAutoSend && canSend {
+        submit()
+      }
     }
   }
 
@@ -193,6 +383,7 @@ struct Composer: View {
 
   /// The one thing worth saying under the box right now, if anything.
   private var hint: String? {
+    if let voiceNotice = voice?.notice { return voiceNotice }
     if let sendReason { return sendReason }
     if view.busy && queued { return "Stop also cancels messages still waiting." }
     if view.busy && hasDraft { return busyHint }

@@ -346,6 +346,9 @@ export function createApi(options: ApiOptions = {}) {
     getImageSettings: () => request<import("@rei/protocol").ImageSettings>("GET", "/api/settings/images"),
     updateImageSettings: (req: import("@rei/protocol").UpdateImageSettingsRequest) =>
       request<import("@rei/protocol").ImageSettings>("PUT", "/api/settings/images", req),
+    getVoiceSettings: () => request<import("@rei/protocol").VoiceSettings>("GET", "/api/settings/voice"),
+    updateVoiceSettings: (req: import("@rei/protocol").UpdateVoiceSettingsRequest) =>
+      request<import("@rei/protocol").VoiceSettings>("PUT", "/api/settings/voice", req),
     /** How chats you start get their title: the first message, or a short model call after the first reply. */
     getTitleSettings: () => request<TitleSettings>("GET", "/api/settings/titles"),
     updateTitleSettings: (req: UpdateTitleSettingsRequest) =>

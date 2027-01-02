@@ -334,6 +334,74 @@ export interface CheckImageModelResponse {
   mimeType?: string;
 }
 
+// ---- voice input (live streaming + batch transcription) -------------------------------------------------------------
+
+/** Default Gemini Live streaming transcription model (`v1beta` BidiGenerateContent). */
+export const GEMINI_LIVE_TRANSCRIBE_MODEL = "gemini-transcribe-live-1";
+export const VOICE_MODES = ["smart", "verbatim"] as const;
+export type VoiceMode = (typeof VOICE_MODES)[number];
+export const VOICE_MODEL_APIS = ["gemini-live", "transcriptions", "chat", "responses"] as const;
+export type VoiceModelApi = (typeof VOICE_MODEL_APIS)[number];
+export const VOICE_ERROR_CODES = [
+  "not_configured",
+  "provider_error",
+  "rate_limited",
+  "timeout",
+  "audio_too_long",
+  "bad_request",
+] as const;
+export type VoiceErrorCode = (typeof VOICE_ERROR_CODES)[number];
+/** Close code sent when a voice WebSocket handshake is rejected (matches LIVE_CLOSE_DENIED). */
+export const VOICE_CLOSE_DENIED = 4401;
+
+/** One model available for voice input dictation. `id` is `<provider id>/<model id>`. */
+export interface VoiceModel {
+  id: string;
+  provider: string;
+  providerName: string;
+  model: string;
+  api: VoiceModelApi;
+  streaming: boolean;
+  supportsSmart: boolean;
+}
+/** GET /voice/models (Rei-only listener): streaming live models first, then batch fallback models. */
+export interface VoiceModelsResponse {
+  models: VoiceModel[];
+}
+
+/** Client → control plane WebSocket control messages (`/api/voice/transcribe`). Audio travels as binary PCM16 frames. */
+export type VoiceClientMessage =
+  | {
+      type: "start";
+      sampleRate: number;
+      channels: 1;
+      encoding: "pcm_s16le";
+      mode?: VoiceMode;
+      language?: string;
+      sessionId?: string;
+    }
+  | { type: "stop" }
+  | { type: "cancel" };
+
+/** Control plane → client (and gateway → control plane) WebSocket JSON events. */
+export type VoiceServerMessage =
+  | { type: "ready"; provider: string; model: string; streaming: boolean; mode: VoiceMode }
+  | { type: "interim"; text: string }
+  | { type: "final"; text: string; language?: string; durationMs: number }
+  | { type: "error"; code: VoiceErrorCode; message: string; retryable: boolean };
+
+/** Control plane → gateway internal WebSocket start payload (`/voice/transcribe`). */
+export interface GatewayVoiceStart {
+  type: "start";
+  model: string;
+  sampleRate: number;
+  channels: 1;
+  encoding: "pcm_s16le";
+  mode: VoiceMode;
+  language?: string;
+  vocabulary?: string[];
+}
+
 /**
  * One record per proxied call, kept in the gateway's own store. GET /calls?stepId=... (admin scope) returns a bare
  * JSON array of the requesting caller's records, oldest first; without stepId it returns the newest (?limit=, default

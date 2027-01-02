@@ -338,6 +338,16 @@ extension API {
     return socket
   }
 
+  func voiceTranscribe() -> URLSessionWebSocketTask {
+    var req = request("voice/transcribe")
+    var parts = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)!
+    parts.scheme = parts.scheme?.lowercased() == "https" ? "wss" : "ws"
+    req.url = parts.url
+    let socket = Self.session.webSocketTask(with: req)
+    socket.maximumMessageSize = 1 * 1024 * 1024
+    return socket
+  }
+
   func updates(_ receive: @Sendable (Value) async -> Void) async throws {
     var req = request("stream")
     req.setValue("text/event-stream", forHTTPHeaderField: "Accept")

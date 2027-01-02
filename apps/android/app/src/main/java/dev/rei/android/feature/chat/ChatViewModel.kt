@@ -198,6 +198,7 @@ data class ChatUiState(
     /** The open edit sheet's send. */
     val editSend: EditSend? = null,
     val busySendMode: BusySendMode = BusySendMode.Steer,
+    val voiceSettings: VoiceSettingsModel? = null,
     val steeringRequests: Set<String> = emptySet(),
     val steeringMessageIds: Set<String> = emptySet(),
     val referenceError: UiText? = null,
@@ -1002,6 +1003,35 @@ class ChatViewModel(
             } catch (_: Exception) {
                 // Keep the last loaded setting through temporary outages.
             }
+        }
+    }
+
+    internal fun refreshVoiceSettings() {
+        val api = session.currentApi ?: return
+        val id = current.sessionId ?: return
+        viewModelScope.launch {
+            try {
+                val parsed = parseVoiceSettings(api.request("GET", listOf("api", "settings", "voice")))
+                mutableState.update { if (it.sessionId == id) it.copy(voiceSettings = parsed) else it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Voice settings are optional while offline or against older servers.
+            }
+        }
+    }
+
+    /** Inserts dictated text at the cursor with smart boundary spaces and preserved mention offsets. */
+    fun insertVoiceText(spoken: String, selectionStart: Int? = null, selectionEnd: Int? = null) {
+        val trimmed = spoken.trim()
+        if (trimmed.isEmpty()) return
+        val start = selectionStart ?: typed.length
+        val end = selectionEnd ?: start
+        val spliced = spliceVoiceText(typed, start, end, trimmed, current.mentions)
+        if (spliced.inserted.isEmpty()) return
+        replaceComposerText(spliced.text, spliced.mentions, spliced.cursor)
+        if (current.voiceSettings?.autoSend == true && !current.busy && !current.waitingForAnswer) {
+            send()
         }
     }
 

@@ -49,6 +49,7 @@ data class AppBehavior(
     val textSelectionAction: TextSelectionAction = TextSelectionAction.QuickClip,
     val mediaPreset: MediaPreset = MediaPreset.Balanced,
     val stripGps: Boolean = true,
+    val useLocalVoice: Boolean = false,
 )
 
 /**
@@ -62,6 +63,7 @@ class AppBehaviorStore private constructor(private val preferences: SharedPrefer
             textSelectionAction = TextSelectionAction.parse(preferences.getString(KeyTextSelection, null)),
             mediaPreset = MediaPreset.parse(preferences.getString(KeyMediaPreset, null)),
             stripGps = preferences.getBoolean(KeyStripGps, true),
+            useLocalVoice = preferences.getBoolean(KeyUseLocalVoice, false),
         ),
     )
     val state: StateFlow<AppBehavior> = mutable.asStateFlow()
@@ -86,12 +88,18 @@ class AppBehaviorStore private constructor(private val preferences: SharedPrefer
         mutable.update { it.copy(stripGps = value) }
     }
 
+    fun setUseLocalVoice(value: Boolean) {
+        preferences.edit { putBoolean(KeyUseLocalVoice, value) }
+        mutable.update { it.copy(useLocalVoice = value) }
+    }
+
     companion object {
         private const val File = "rei_behavior"
         private const val KeyWifiOnly = "wifi_only_large_uploads"
         private const val KeyTextSelection = "text_selection_action"
         private const val KeyMediaPreset = "media_preset"
         private const val KeyStripGps = "strip_gps"
+        private const val KeyUseLocalVoice = "use_local_voice"
         @Volatile private var instance: AppBehaviorStore? = null
 
         fun get(context: Context): AppBehaviorStore = instance ?: synchronized(this) {

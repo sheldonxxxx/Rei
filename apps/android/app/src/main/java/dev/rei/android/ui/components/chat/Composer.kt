@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
@@ -56,6 +58,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
@@ -83,6 +86,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -95,6 +99,9 @@ import dev.rei.android.data.MessageMention
 import dev.rei.android.data.MessageReference
 import dev.rei.android.data.SkillOption
 import dev.rei.android.feature.chat.ContextChoice
+import dev.rei.android.feature.chat.VoiceStatus
+import dev.rei.android.feature.chat.VoiceUiState
+import dev.rei.android.feature.chat.VoiceWire
 import dev.rei.android.feature.chat.matchingContext
 import dev.rei.android.ui.UiText
 import dev.rei.android.ui.components.ReiIconButton
@@ -165,6 +172,8 @@ data class ComposerState(
     val draftCursor: Int? = null,
     val busySendMode: BusySendMode = BusySendMode.Steer,
     val referenceError: UiText? = null,
+    val voice: VoiceUiState = VoiceUiState(),
+    val voiceAvailable: Boolean = false,
 ) {
     val hasContent: Boolean get() = draft.isNotBlank() || attachments.isNotEmpty()
     val canSend: Boolean get() = enabled && hasContent && !uploading && !sending && !waitingForAnswer
@@ -228,6 +237,12 @@ fun Composer(
     onJumpToReply: ((String) -> Unit)? = null,
     onRemoveLocation: (() -> Unit)? = null,
     replyFocusTick: Int = 0,
+    onVoiceStart: (() -> Unit)? = null,
+    onVoiceStop: (() -> Unit)? = null,
+    onVoiceCancel: (() -> Unit)? = null,
+    onVoiceKeepPreview: (() -> Unit)? = null,
+    onVoiceDismissError: (() -> Unit)? = null,
+    onSelectionChange: ((Int, Int) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
@@ -239,6 +254,7 @@ fun Composer(
     var appliedEpoch by rememberSaveable { mutableIntStateOf(state.draftEpoch) }
     val drafts = remember { DraftReporter(textState.text.toString()) }
     val latestOnDraftChange by rememberUpdatedState(onDraftChange)
+    val latestOnSelectionChange by rememberUpdatedState(onSelectionChange)
 
     // The field owns what you type; the draft is taken back from outside only when its epoch advances,
     // so rotation/recreation restores rememberTextFieldState without wiping live edits.
@@ -257,6 +273,11 @@ fun Composer(
     LaunchedEffect(textState) {
         snapshotFlow { textState.text.toString() }.collect { typed ->
             if (drafts.changed(typed)) latestOnDraftChange(typed)
+        }
+    }
+    LaunchedEffect(textState) {
+        snapshotFlow { textState.selection }.collect { sel ->
+            latestOnSelectionChange?.invoke(sel.start, sel.end)
         }
     }
 
@@ -301,6 +322,15 @@ fun Composer(
 
     Column(modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         state.referenceError?.let { StatusBanner(it.asString(), kind = StatusKind.Error) }
+        state.voice.error?.let { voiceError ->
+            val keepAction = state.voice.keepablePreview?.takeIf { it.isNotBlank() && onVoiceKeepPreview != null }
+            StatusBanner(
+                text = voiceError,
+                kind = StatusKind.Error,
+                actionLabel = if (keepAction != null) stringResource(R.string.composer_voice_keep_preview) else null,
+                onAction = if (keepAction != null) onVoiceKeepPreview else onVoiceDismissError,
+            )
+        }
         if (state.waitingForAnswer) {
             Surface(
                 onClick = { onJumpToApproval?.invoke() },
@@ -405,6 +435,12 @@ fun Composer(
                     modifier = Modifier.padding(start = 10.dp, end = 10.dp, top = 10.dp),
                 )
             }
+            if (state.voice.active) {
+                VoiceStatusRow(
+                    voice = state.voice,
+                    onCancel = { onVoiceCancel?.invoke() },
+                )
+            }
             if (state.attachments.isNotEmpty() || selectedSkills.isNotEmpty() || state.mentions.isNotEmpty() || state.attachedLocation != null || state.locating || state.uploading) {
                 FlowRow(
                     Modifier.fillMaxWidth().heightIn(max = 124.dp).verticalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 10.dp),
@@ -481,6 +517,25 @@ fun Composer(
                             cursorBrush = SolidColor(colors.primary),
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         )
+                    }
+                    if (state.voiceAvailable && onVoiceStart != null) {
+                        if (state.voice.active) {
+                            StopDictatingButton(
+                                finalizing = state.voice.status == VoiceStatus.Finalizing,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    onVoiceStop?.invoke()
+                                },
+                            )
+                        } else {
+                            MicButton(
+                                enabled = state.enabled && !state.waitingForAnswer && !state.uploading,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    onVoiceStart()
+                                },
+                            )
+                        }
                     }
                     if (state.running) StopButton(enabled = !state.stopping) {
                         haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -692,6 +747,126 @@ private fun StopButton(enabled: Boolean, onClick: () -> Unit) {
             modifier = Modifier.size(40.dp).alpha(if (enabled) 1f else 0.38f),
         ) {
             Box(contentAlignment = Alignment.Center) { Icon(ReiIcons.Stop, contentDescription = null, Modifier.size(18.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun MicButton(enabled: Boolean, onClick: () -> Unit) {
+    val label = stringResource(R.string.composer_dictate)
+    ReiIconButton(
+        icon = ReiIcons.Mic,
+        contentDescription = label,
+        onClick = onClick,
+        enabled = enabled,
+    )
+}
+
+@Composable
+private fun StopDictatingButton(finalizing: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val label = stringResource(R.string.composer_stop_dictating)
+    Box(
+        Modifier
+            .size(48.dp)
+            .clickable(enabled = !finalizing, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = colors.errorContainer,
+            contentColor = colors.onErrorContainer,
+            modifier = Modifier.size(40.dp).alpha(if (finalizing) 0.65f else 1f),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (finalizing) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = colors.onErrorContainer)
+                } else {
+                    Icon(ReiIcons.Stop, contentDescription = null, Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceStatusRow(voice: VoiceUiState, onCancel: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val statusText = voice.notice ?: when (voice.status) {
+        VoiceStatus.Connecting -> stringResource(R.string.composer_voice_connecting)
+        VoiceStatus.Listening -> stringResource(
+            if (voice.streaming) R.string.composer_voice_listening else R.string.composer_voice_recording,
+        )
+        VoiceStatus.Finalizing -> stringResource(R.string.composer_voice_finishing)
+        VoiceStatus.Idle -> ""
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            VoiceLevelMeter(
+                level = voice.level,
+                active = voice.status == VoiceStatus.Listening,
+                modifier = Modifier.size(width = 24.dp, height = 16.dp),
+            )
+            Text(
+                statusText,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (voice.status == VoiceStatus.Listening || voice.status == VoiceStatus.Finalizing) {
+                Text(
+                    VoiceWire.formatElapsed(voice.elapsedMs),
+                    style = MaterialTheme.typography.labelMedium.tabular(),
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = onCancel) {
+                Text(stringResource(R.string.composer_voice_cancel))
+            }
+        }
+        if (voice.interimText.isNotBlank()) {
+            Text(
+                voice.interimText,
+                modifier = Modifier.fillMaxWidth().padding(end = 8.dp, bottom = 4.dp),
+                style = MaterialTheme.typography.bodyMedium.copy(fontStyle = FontStyle.Italic),
+                color = colors.onSurfaceVariant,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VoiceLevelMeter(level: Float, active: Boolean, modifier: Modifier = Modifier) {
+    val barColor = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+    val weights = floatArrayOf(0.55f, 0.9f, 1f, 0.8f, 0.5f)
+    Canvas(modifier) {
+        val barCount = weights.size
+        val gap = 2.dp.toPx()
+        val barWidth = ((size.width - gap * (barCount - 1)) / barCount).coerceAtLeast(1f)
+        val minHeight = 3.dp.toPx()
+        for (i in 0 until barCount) {
+            val scale = if (active) (0.2f + level.coerceIn(0f, 1f) * 0.8f * weights[i]) else 0.2f
+            val h = (size.height * scale).coerceIn(minHeight, size.height)
+            val x = i * (barWidth + gap)
+            val y = (size.height - h) / 2f
+            drawRoundRect(
+                color = barColor,
+                topLeft = Offset(x, y),
+                size = Size(barWidth, h),
+                cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f),
+            )
         }
     }
 }

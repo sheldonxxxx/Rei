@@ -10,6 +10,7 @@ import { PageShell } from "./PageShell.tsx";
 import { ProvidersPage } from "./ProvidersPage.tsx";
 import { SetupServices } from "./SetupServices.tsx";
 import { TranscriptionProviderSettings } from "./TranscriptionProviderSettings.tsx";
+import { VoiceSettingsSection } from "./VoiceSettingsSection.tsx";
 
 export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | null }) {
   const selected =
@@ -59,6 +60,7 @@ export function ProviderSettingsPage({ api, tab }: { api: Api; tab: string | nul
         </TabsContent>
         <TabsContent value="transcription">
           <TranscriptionProviderSettings api={api} />
+          <VoiceSettingsSection api={api} />
         </TabsContent>
         <TabsContent value="embedding">
           <EmbeddingSettings api={api} onSaved={() => {}} />

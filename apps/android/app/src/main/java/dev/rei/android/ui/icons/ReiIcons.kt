@@ -496,6 +496,15 @@ object ReiIcons {
             "M4 19h16",
         )
     }
+    /** lucide `mic`. */
+    val Mic: ImageVector by lazy {
+        icon(
+            "Mic",
+            "M12 19v3",
+            "M19 10v2a7 7 0 0 1-14 0v-2",
+            "M12 2h0a3 3 0 0 1 3 3v7a3 3 0 0 1 -3 3h0a3 3 0 0 1 -3 -3v-7a3 3 0 0 1 3 -3Z",
+        )
+    }
     /** lucide `minus`. */
     val Minus: ImageVector by lazy {
         icon(

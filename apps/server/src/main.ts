@@ -6,6 +6,7 @@ import { readConfig } from "./node/config.ts";
 import { deviceLinkUpgrade } from "./node/device-link.ts";
 import { createNodeHost } from "./node/host.ts";
 import { attachUpgrades } from "./node/upgrades.ts";
+import { voiceTranscribeUpgrade } from "./node/voice-ws.ts";
 import { waitForRoom } from "./node/wait-for-room.ts";
 import { surviveDiskFull } from "./util/disk-full.ts";
 import { createLogger } from "./util/log.ts";
@@ -58,6 +59,14 @@ const closeSockets = attachUpgrades(server, [
       ]
     : []),
   deviceLinkUpgrade({ links: host.plane.deviceLinks, auth: host.plane.auth, log: host.log }),
+  voiceTranscribeUpgrade({
+    ...(host.plane.voice ? { voice: host.plane.voice } : {}),
+    faux: config.control.mode === "faux",
+    auth: host.plane.auth,
+    store: host.plane.store,
+    log: host.log,
+    publicUrl: config.control.publicUrl,
+  }),
 ]);
 
 let stopping = false;

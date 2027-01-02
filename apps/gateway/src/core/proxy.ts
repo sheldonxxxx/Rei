@@ -5,7 +5,7 @@
 // Two apps share one state (docs/adr/0018): `internal` has every route, and `shared` has only what an outside caller
 // may use (models, search, embeddings). One middleware authenticates every request and checks the route's scope.
 
-import { classifyError } from "@rei/logging";
+import { classifyError, type Logger } from "@rei/logging";
 import type {
   CheckAudioInputResponse,
   CheckImageModelResponse,
@@ -20,10 +20,13 @@ import type {
   ProviderConnection,
   TranscriptionModel,
   TranscriptionModelsResponse,
+  VoiceModel,
+  VoiceModelsResponse,
 } from "@rei/protocol";
 import {
   CODEX_IMAGE_PROVIDER,
   GEMINI_CHAT_PATHS,
+  GEMINI_LIVE_TRANSCRIBE_MODEL,
   OPENAI_KNOWN_MODELS,
   PROVIDER_HEADER,
   READ_CALLER_HEADER,
@@ -64,6 +67,7 @@ import { classifyUpstreamError, parseUsage, SseMeter, usageFromJson } from "./me
 import { multipartField } from "./multipart.ts";
 import { registerNotifyRoutes } from "./notify/routes.ts";
 import { createFetchSetup, readWithTinyFish } from "./read-providers.ts";
+import type { Redactor } from "./redact.ts";
 import { redactingLogger } from "./redact.ts";
 import type { Freshness, SearchQuery } from "./search/service.ts";
 import { createSearchService, PROVIDER_IDS } from "./search/service.ts";
@@ -272,10 +276,31 @@ export function createGatewayApp(deps: GatewayDeps): Hono {
   return createGatewayApps(deps).internal;
 }
 
+export interface VoiceResolvedModel {
+  connection: ProviderConnection;
+  model: string;
+  api: VoiceModel["api"];
+  key: string;
+  chatBaseUrl: string;
+}
+
+export interface VoiceGatewayContext {
+  models(): Promise<VoiceModelsResponse>;
+  resolve(modelId: string): Promise<VoiceResolvedModel | null>;
+  admit(providerId: string): { ok: true; release(): void } | { ok: false; code: string; retryAfterS?: number };
+  recordCall(record: GatewayCallRecord): void;
+  redactor: Redactor;
+  log: Logger;
+  fetch: typeof fetch;
+  now: () => number;
+  verifyStandin(token: string | undefined): Promise<boolean>;
+}
+
 export function createGatewayApps(deps: GatewayDeps): {
   internal: Hono;
   shared: Hono;
   recoverConnectors: () => Promise<void>;
+  voice: VoiceGatewayContext;
 } {
   const fetchFn: typeof fetch = deps.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const now = deps.now ?? Date.now;
@@ -1268,6 +1293,109 @@ export function createGatewayApps(deps: GatewayDeps): {
     };
   }
 
+  /** The voice models Rei may use: streaming Gemini live first, then batch transcription & audioInput chat models. */
+  async function voiceModels(): Promise<VoiceModelsResponse> {
+    const rows = (await deps.providers?.list().catch(() => [])) ?? [];
+    const streaming: VoiceModel[] = [];
+    const batch: VoiceModel[] = [];
+    for (const row of rows) {
+      if (!row.connected) continue;
+      if (row.kind === "gemini") {
+        streaming.push({
+          id: `${row.id}/${GEMINI_LIVE_TRANSCRIBE_MODEL}`,
+          provider: row.id,
+          providerName: row.name,
+          model: GEMINI_LIVE_TRANSCRIBE_MODEL,
+          api: "gemini-live",
+          streaming: true,
+          supportsSmart: true,
+        });
+      }
+      if (row.kind === "transcription") {
+        for (const model of row.models) {
+          batch.push({
+            id: `${row.id}/${model}`,
+            provider: row.id,
+            providerName: row.name,
+            model,
+            api: "transcriptions",
+            streaming: false,
+            supportsSmart: false,
+          });
+        }
+      }
+      if (takesAudioInput(row)) {
+        const available = row.kind === "openai" && row.models.length === 0 ? OPENAI_KNOWN_MODELS : row.models;
+        const api: VoiceModel["api"] =
+          row.kind === "openai" || (row.kind === "openai-compatible" && row.api === "responses") ? "responses" : "chat";
+        for (const model of available) {
+          if (!row.audioInput?.includes(model)) continue;
+          batch.push({
+            id: `${row.id}/${model}`,
+            provider: row.id,
+            providerName: row.name,
+            model,
+            api,
+            streaming: false,
+            supportsSmart: true,
+          });
+        }
+      }
+    }
+    return { models: [...streaming, ...batch] };
+  }
+
+  async function resolveVoiceModel(modelId: string): Promise<VoiceResolvedModel | null> {
+    const slash = modelId.indexOf("/");
+    if (slash <= 0 || slash === modelId.length - 1) return null;
+    const providerId = modelId.slice(0, slash);
+    const model = modelId.slice(slash + 1);
+    const providers = deps.providers;
+    if (!providers) return null;
+    const connection = (await providers.list().catch(() => [])).find((row) => row.id === providerId && row.connected);
+    if (!connection) return null;
+    let api: VoiceModel["api"] | null = null;
+    if (connection.kind === "gemini" && model === GEMINI_LIVE_TRANSCRIBE_MODEL) {
+      api = "gemini-live";
+    } else if (connection.kind === "transcription" && connection.models.includes(model)) {
+      api = "transcriptions";
+    } else if (takesAudioInput(connection)) {
+      const available =
+        connection.kind === "openai" && connection.models.length === 0 ? OPENAI_KNOWN_MODELS : connection.models;
+      if (available.includes(model) && connection.audioInput?.includes(model)) {
+        api =
+          connection.kind === "openai" || (connection.kind === "openai-compatible" && connection.api === "responses")
+            ? "responses"
+            : "chat";
+      }
+    }
+    if (!api) return null;
+    const key = connection.kind === "openai" ? await deps.tokens.accessToken() : await providers.token(providerId);
+    if (key) redactor.add(key);
+    const chatBaseUrl = connection.kind === "openai" ? OPENAI_V1.replace(/\/+$/, "") : chatBase(connection);
+    return { connection, model, api, key, chatBaseUrl };
+  }
+
+  const voiceContext: VoiceGatewayContext = {
+    models: voiceModels,
+    resolve: resolveVoiceModel,
+    admit: (providerId) => {
+      const admission = budgets.admit(registry.rei(), "models", providerId);
+      if (admission.ok) return admission;
+      return {
+        ok: false,
+        code: admission.code,
+        ...(admission.retryAfterS !== undefined ? { retryAfterS: admission.retryAfterS } : {}),
+      };
+    },
+    recordCall: (record) => finish(record, "POST"),
+    redactor,
+    log,
+    fetch: fetchFn,
+    now,
+    verifyStandin: async (token) => (token ? (await registry.authenticate(token))?.id === REI_CALLER_ID : false),
+  };
+
   /** The image models Rei may use: Codex while its credential is saved, and each Gemini connection's image models. */
   async function imageModels(): Promise<ImageModelsResponse> {
     const models: ImageModel[] = [];
@@ -1492,9 +1620,10 @@ export function createGatewayApps(deps: GatewayDeps): {
   const app = new Hono();
   app.get("/healthz", (c) => c.text("ok"));
   app.use("*", guard("internal"));
-  // Rei-only (admin scope, internal listener): outside callers do not reach image models.
+  // Rei-only (admin scope, internal listener): outside callers do not reach image models or live voice dictation.
   app.post("/images", (c) => handleImage(c.req.raw, callerOf(c.req.raw)));
   app.get("/image/models", async (c) => c.json(await imageModels()));
+  app.get("/voice/models", async (c) => c.json(await voiceModels()));
   const codexSetup = deps.codexImagesSetup;
   app.get("/setup/codex-images", async (c) =>
     c.json(codexSetup ? await codexSetup.status() : { enabled: false, signedIn: false, pending: false }),
@@ -1940,7 +2069,7 @@ export function createGatewayApps(deps: GatewayDeps): {
     app.all("/notify/*", () =>
       errorResponse(503, { code: "notify_unavailable", message: "Notifications are not configured on the gateway." }),
     );
-  return { internal: finalize(app), shared, recoverConnectors: async () => connectors?.recover() };
+  return { internal: finalize(app), shared, recoverConnectors: async () => connectors?.recover(), voice: voiceContext };
 }
 
 function concat(chunks: Uint8Array[], total: number): Uint8Array {
