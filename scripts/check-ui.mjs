@@ -283,6 +283,15 @@ function main(args) {
   }
 
   const { added, current } = compareFindings(allFindings, existing, readSource);
+  for (const f of added) {
+    console.error(`${f.path}:${f.startLine} ${f.rule}: ${f.message}`);
+  }
+  if (added.length > 0) {
+    console.error(`${added.length} new UI guardrail finding(s). Fix them rather than expanding ui-baseline.json.`);
+    process.exitCode = 1;
+    return;
+  }
+
   if (prune) {
     const next = {
       description: "Adopted pre-existing UI guardrail exceptions. Run `npm run check:ui:prune` only to shrink.",
@@ -290,15 +299,6 @@ function main(args) {
     };
     writeFileSync(baselinePath, `${JSON.stringify(next, null, 2)}\n`);
     console.log(`check:ui pruned; ${Object.values(current).reduce((a, b) => a + b, 0)} exception(s) recorded.`);
-    return;
-  }
-
-  for (const f of added) {
-    console.error(`${f.path}:${f.startLine} ${f.rule}: ${f.message}`);
-  }
-  if (added.length > 0) {
-    console.error(`${added.length} new UI guardrail finding(s). Fix them rather than expanding ui-baseline.json.`);
-    process.exitCode = 1;
     return;
   }
 

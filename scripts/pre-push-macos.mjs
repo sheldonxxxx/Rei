@@ -47,8 +47,7 @@ export function decide(files, { platform = process.platform, hasXcode = false, s
   return "check";
 }
 
-const isMain = import.meta.url === `file://${process.argv[1]}`;
-if (isMain) {
+if (import.meta.main) {
   const git = (args) => {
     const result = spawnSync("git", args, { encoding: "utf8" });
     return result.status === 0 ? result.stdout.trim() : null;

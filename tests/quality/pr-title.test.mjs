@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { titleProblem } from "../../scripts/check-pr-title.mjs";
@@ -41,5 +44,32 @@ describe("the pull request title gate", () => {
     const bad = run([], { PR_TITLE: "WIP" });
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain("check-pr-title:");
+  });
+});
+
+describe("scripts that are also modules", () => {
+  it("run from a folder whose name has a space or another script's letters", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rei-scripts-"));
+    try {
+      const folder = join(dir, "my 專案");
+      mkdirSync(folder);
+      cpSync(script, join(folder, "check-pr-title.mjs"));
+      const run = spawnSync(process.execPath, [join(folder, "check-pr-title.mjs"), "no type here"], {
+        encoding: "utf8",
+      });
+      expect(run.status).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("know that they were started with import.meta.main, and not by comparing addresses", () => {
+    for (const folder of ["../../scripts/", "../../apps/server/scripts/"]) {
+      const path = fileURLToPath(new URL(folder, import.meta.url));
+      for (const name of readdirSync(path).filter((f) => /\.m?[jt]s$/.test(f)))
+        expect(readFileSync(join(path, name), "utf8"), name).not.toMatch(
+          /import\.meta\.url\)?(\.pathname)? === [^\n]*process\.argv/,
+        );
+    }
   });
 });

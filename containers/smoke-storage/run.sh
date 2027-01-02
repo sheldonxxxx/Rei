@@ -140,21 +140,23 @@ out=$(run_probe "$project-storage-shared" bridge)
 [[ $(seen qdrant-ip) == reached ]] && echo "note  this host routes between bridge networks: a caller container that also has an ordinary bridge network reaches container addresses directly (Rei's own internal networks too); only keys and tokens protect them there"
 
 echo "---- the agent's paths ----"
-refuse="rei-garage:3900=rei-garage:3900,garage-shared-ip=$shared_ip:3900,garage-storage-ip=$admin_ip:3900,qdrant-ip=$net.237.3:6333"
-PROBE_ENV=(SMOKE_MODE=connect SMOKE_PROXY=egress:3128 SMOKE_TARGETS="$refuse")
+# The addresses on 443, an allowed port: on any other port the proxy refuses the port and never looks at the address.
+refuse="rei-garage:3900=rei-garage:3900,garage-shared-ip=$shared_ip:443,garage-storage-ip=$admin_ip:443,qdrant-ip=$net.237.3:443"
+# An address is refused for what it is, before the control plane is asked, so the reply must say so, also for a made-up
+# token. The storage port is refused for every host.
+expect_refused() { # who
+  local check
+  for check in garage-shared-ip garage-storage-ip qdrant-ip; do
+    expect "$1 refuses $check as one of the stack's own networks" "$check" 403:own-networks
+  done
+  expect "$1 refuses rei-garage:3900 (403)" rei-garage:3900 403
+}
+PROBE_ENV=(SMOKE_MODE=connect SMOKE_PROXY=egress:3128 SMOKE_PROXY_TOKEN=not-a-token SMOKE_TARGETS="$refuse")
 out=$(run_probe "${project}_exec-net")
-for check in rei-garage:3900 garage-shared-ip garage-storage-ip qdrant-ip; do
-  got=$(seen "$check")
-  report "the sandbox's proxy refuses $check" "$([[ $got != 200 && -n $got ]] && echo ok)"
-  [[ $got != 200 && -n $got ]] || echo "      saw: ${got:-nothing}"
-done
+expect_refused "the sandbox's proxy"
 PROBE_ENV=(SMOKE_MODE=connect SMOKE_PROXY=$net.232.3:3129 SMOKE_TARGETS="$refuse")
 out=$(run_probe "${project}_browser-net")
-for check in rei-garage:3900 garage-shared-ip garage-storage-ip qdrant-ip; do
-  got=$(seen "$check")
-  report "the browser listener refuses $check" "$([[ $got != 200 && -n $got ]] && echo ok)"
-  [[ $got != 200 && -n $got ]] || echo "      saw: ${got:-nothing}"
-done
+expect_refused "the browser listener"
 read_token=$(rei callers add "$reader_caller" --note "storage smoke test" --scopes read,read-local | tail -n 1)
 PROBE_ENV=(SMOKE_MODE=read SMOKE_TOKEN="$read_token" SMOKE_URL="http://$shared_ip/")
 out=$(run_probe "$project-gateway-shared")

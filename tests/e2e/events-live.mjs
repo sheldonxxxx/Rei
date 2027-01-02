@@ -79,12 +79,16 @@ async function send({ id = randomUUID(), type = "items.new", ref, skew = 0, key 
 }
 
 const triggerNamed = async (name) => (await api("/api/triggers")).triggers.find((t) => t.name === name);
+// The newest runs only (one page), so a check looks for its own events there and never counts the page.
 const runsOf = async (t) => (await api(`/api/triggers/${t.id}`)).runs;
-const homeTexts = async () => {
+const runsWith = async (t, ref) => (await runsOf(t)).filter((r) => r.events.some((e) => e.ref === ref));
+const newRef = () => `item_${randomUUID().slice(0, 8)}`;
+/** The ids of the home chat's lines with this text: an earlier event's line has the same words. */
+const homeLines = async (text) => {
   const agents = (await api("/api/agents")).agents;
   const home = agents.find((a) => a.homeSessionId)?.homeSessionId;
   const detail = await api(`/api/sessions/${home}`);
-  return detail.messages.flatMap((m) => (m.role === "trigger" && m.trigger ? [m.trigger.text] : []));
+  return detail.messages.filter((m) => m.role === "trigger" && m.trigger?.text === text).map((m) => m.id);
 };
 
 const notify = await triggerNamed(notifyName);
@@ -93,45 +97,49 @@ assert.equal(notify.start.kind, "event");
 const message = notify.action.message;
 
 await check("a normal event: 202, one run that succeeded with that event, and its line in the home chat", async () => {
-  const before = (await runsOf(notify)).length;
-  const ref = `item_${randomUUID().slice(0, 8)}`;
+  const before = new Set(await homeLines(message));
+  const ref = newRef();
   const sent = await send({ ref });
   assert.equal(sent.status, 202);
   assert.deepEqual(sent.body, { accepted: true });
   const runs = await until(async () => {
-    const r = await runsOf(notify);
-    return r.length === before + 1 && r[0].status === "succeeded" ? r : undefined;
+    const r = await runsWith(notify, ref);
+    return r.length > 0 && r.every((run) => run.status === "succeeded") ? r : undefined;
   }, "the run to succeed");
+  assert.equal(runs.length, 1);
   assert.deepEqual(
     runs[0].events.map((e) => e.ref),
     [ref],
   );
-  const lines = await until(async () => {
-    const t = await homeTexts();
-    return t.includes(message) ? t : undefined;
-  }, "the home-chat line");
-  assert(lines.includes(message));
+  await until(
+    async () => (await homeLines(message)).some((id) => !before.has(id)) || undefined,
+    "a new home-chat line",
+  );
 });
 
 await check("a duplicate (same webhook-id): 200 duplicate, and no new run", async () => {
-  const first = await send({});
+  const ref = newRef();
+  const first = await send({ ref });
   assert.equal(first.status, 202);
-  await sleep(1500);
-  const before = (await runsOf(notify)).length;
-  const again = await send({ id: first.id });
+  await until(async () => (await runsWith(notify, ref)).length > 0 || undefined, "the first event's run");
+  const again = await send({ id: first.id, ref });
   assert.equal(again.status, 200);
   assert.deepEqual(again.body, { duplicate: true });
   await sleep(1500);
-  assert.equal((await runsOf(notify)).length, before);
+  const runs = await runsWith(notify, ref);
+  assert.deepEqual(
+    runs.flatMap((r) => r.events.map((e) => e.ref)),
+    [ref],
+  );
 });
 
 await check("a stale timestamp (10 minutes old) is refused with 401 and starts nothing", async () => {
-  const before = (await runsOf(notify)).length;
-  const res = await send({ skew: -600 });
+  const ref = newRef();
+  const res = await send({ skew: -600, ref });
   assert.equal(res.status, 401);
   assert.equal(res.body.error?.code, "stale_timestamp");
   await sleep(1000);
-  assert.equal((await runsOf(notify)).length, before);
+  assert.deepEqual(await runsWith(notify, ref), []);
 });
 
 await check("a wrong signature is 401, an unknown source 404, a body with extra fields 400", async () => {

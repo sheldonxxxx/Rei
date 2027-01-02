@@ -127,8 +127,7 @@ export function writeFrozenServer(dir, version, older, current, names) {
   return { answers, notSent };
 }
 
-const isMain = import.meta.url === `file://${process.argv[1]}`;
-if (isMain) {
+if (import.meta.main) {
   const version = process.argv[2];
   const fromIndex = process.argv.indexOf("--from");
   const revision = fromIndex > 0 ? process.argv[fromIndex + 1] : undefined;

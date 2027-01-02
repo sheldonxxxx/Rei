@@ -163,6 +163,8 @@ describe("doctor", () => {
     expect(withBrowser.rig.out.text).toMatch(
       /FAIL {1}browser +1 of 2 failed: the browser cannot reach 1\.1\.1\.1:443 directly/,
     );
+    // Waiting out a long BROWSER_IDLE_STOP_S would pass the script's own time limit here.
+    expect(withBrowser.rig.stack.calls).toContain("smoke-browser.sh --max-idle-wait 120");
     const old = await diagnose({ services: SERVICES.filter((s) => s !== "browser") });
     expect(old.rig.out.text).toMatch(/skip {1}browser /);
     expect(old.code).toBe(0);

@@ -117,6 +117,14 @@ export class FakeBrowser implements BrowserDriver {
     if (!w) throw new Error("No page is open. Call browser_open first.");
     return w;
   }
+  /** Loads a page however it was asked for, and answers null when the window's guard refuses it, as the real drivers do. */
+  #navigate(win: Win, key: string, url: string): PageInfo | null {
+    if (win.guard && url !== "about:blank" && !win.guard(new URL(url))) {
+      this.emit({ type: "blocked", key, host: new URL(url).hostname });
+      return null;
+    }
+    return this.#load(win, key, url);
+  }
   #load(win: Win, key: string, url: string): PageInfo {
     win.generation++;
     const page = this.pages.get(url);
@@ -194,12 +202,11 @@ export class FakeBrowser implements BrowserDriver {
   async goto(key: string, url: string): Promise<PageInfo> {
     this.calls.push(`goto ${key} ${url}`);
     const w = this.#win(key);
-    if (w.guard && !w.guard(new URL(url))) {
-      this.emit({ type: "blocked", key, host: new URL(url).hostname });
-      throw new Error("That navigation was blocked.");
-    }
-    if (w.url !== "about:blank") w.history.push(w.url);
-    return this.#load(w, key, url);
+    const from = w.url;
+    const page = this.#navigate(w, key, url);
+    if (!page) throw new Error("That navigation was blocked.");
+    if (from !== "about:blank") w.history.push(from);
+    return page;
   }
   async snapshot(key: string): Promise<BrowserSnapshot> {
     const w = this.#win(key);
@@ -255,10 +262,8 @@ export class FakeBrowser implements BrowserDriver {
     const w = this.#win(key);
     const native = this.#native(w, ref);
     const to = this.pages.get(w.url)?.links?.[native];
-    if (to) {
-      w.history.push(w.url);
-      this.#load(w, key, to);
-    }
+    const from = w.url;
+    if (to && this.#navigate(w, key, to)) w.history.push(from);
   }
   async type(key: string, ref: string, text: string, submit: boolean, slowly?: SlowTyping): Promise<void> {
     this.#native(this.#win(key), ref);
@@ -288,9 +293,10 @@ export class FakeBrowser implements BrowserDriver {
   }
   async back(key: string): Promise<boolean> {
     const w = this.#win(key);
-    const prev = w.history.pop();
+    const prev = w.history.at(-1);
     if (prev === undefined) return false;
-    this.#load(w, key, prev);
+    if (!this.#navigate(w, key, prev)) throw new Error("Could not go back: that navigation was blocked.");
+    w.history.pop();
     return true;
   }
   async screenshot(

@@ -264,7 +264,7 @@ interface Call {
 }
 
 /** A Rei that answers the import API; `present` source ids are already imported. */
-function fakeRei(o: { present?: string[]; failOn?: string; totp?: boolean } = {}) {
+function fakeRei(o: { present?: string[]; failOn?: string; totp?: boolean; uploadsFail?: boolean } = {}) {
   const calls: Call[] = [];
   let uploads = 0;
   const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -310,6 +310,7 @@ function fakeRei(o: { present?: string[]; failOn?: string; totp?: boolean } = {}
         });
       }
       case "POST /api/imports/files":
+        if (o.uploadsFail) return Response.json({ error: { code: "full", message: "Disk full." } }, { status: 507 });
         uploads++;
         return Response.json({ attachment: { id: `att_${uploads}`, name: "x", mediaType: "text/plain", size: 1 } });
       case "POST /api/imports/sessions": {
@@ -399,7 +400,7 @@ describe("rei import chatgpt", () => {
     expect(rig.out.text).toContain("Importing into Archivist");
     expect(rig.out.text).toContain('imported "Chat c1" (2 turns)');
     expect(rig.out.text).toContain("Imported 3 chat(s) (6 turns). Already there: 0. Failed: 0. Empty, skipped: 1.");
-    expect(rig.out.text).toContain("Files not carried: 1 not in the export, 0 over 1 GiB, 0 failed to upload.");
+    expect(rig.out.text).toContain("Files not carried: 1 not in the export, 0 over 1 GiB.");
     // A token you passed is yours: it is not signed out.
     expect(rig.rei.calls.some((c) => c.path === "/api/auth/logout")).toBe(false);
   });
@@ -411,11 +412,29 @@ describe("rei import chatgpt", () => {
     expect(sent.map((c) => (c.body as { transcript: { sourceId: string } }).transcript.sourceId)).toEqual(["c3"]);
     expect(rig.rei.calls.some((c) => c.path === "/api/imports/files")).toBe(false);
     expect(rig.out.text).toContain('failed "Chat c3" (2 turns): Nope.');
-    expect(rig.out.text).toContain("Imported 0 chat(s) (2 turns). Already there: 1. Failed: 1.");
+    expect(rig.out.text).toContain("Imported 0 chat(s) (0 turns). Already there: 1. Failed: 1.");
 
     const limited = rigWithExport();
     expect(await run(limited, "--agent", "agt_1", "--token", "tok", "--limit", "2")).toBe(0);
     expect(limited.rei.calls.filter((c) => c.path === "/api/imports/sessions")).toHaveLength(2);
+  });
+
+  it("leaves out a chat whose file does not upload, so that the next run brings it whole", async () => {
+    const rig = rigWithExport({ uploadsFail: true });
+    expect(await run(rig, "--agent", "agt_1", "--token", "tok", "--only", "c1,c2")).toBe(1);
+    const sent = rig.rei.calls.filter((c) => c.path === "/api/imports/sessions");
+    expect(sent.map((c) => (c.body as { transcript: { sourceId: string } }).transcript.sourceId)).toEqual(["c2"]);
+    expect(rig.out.text).toContain('failed "Chat c1" (2 turns): "a.txt" could not be uploaded: Disk full.');
+    expect(rig.out.text).toContain("Imported 1 chat(s) (2 turns). Already there: 0. Failed: 1.");
+  });
+
+  it("names a file of chats it cannot read, and exits 1", async () => {
+    const rig = rigWithExport();
+    rig.host.unreadable.add(`${EXPORT}/conversations-000.json`);
+    expect(await run(rig, "--agent", "agt_1", "--token", "tok")).toBe(1);
+    expect(rig.out.text).toContain("conversations-000.json could not be read");
+    expect(rig.out.text).toContain("Files of chats that could not be read: 1.");
+    expect(rig.out.text).toContain("Imported 1 chat(s)");
   });
 
   it("signs in with your password for the run and signs that device out after", async () => {

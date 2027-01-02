@@ -410,9 +410,11 @@ describe("the browser tools", () => {
     const id = await chat(s);
     await callTool(s, id, "browser_open", { url: SHOP });
     s.host.plane.store.sessions.addTaint(id, ["external", "private"]);
-    expect((await callTool(s, id, "browser_click", { ref: "p1e5", element: "Elsewhere link" })).last!.text).not.toMatch(
-      BLOCKED,
-    );
+    const clicked = (await callTool(s, id, "browser_click", { ref: "p1e5", element: "Elsewhere link" })).last!.text;
+    expect(clicked).not.toMatch(BLOCKED);
+    // The click itself is free; opening another site with it is not.
+    expect(clicked).toContain("Navigation to other.example was blocked");
+    expect((await s.fake.pageInfo(id)).url).toBe(SHOP);
     expect((await callTool(s, id, "browser_press", { key: "Enter" })).last!.text).not.toMatch(BLOCKED);
     expect(await pending(s)).toEqual([]);
   });

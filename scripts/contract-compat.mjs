@@ -376,8 +376,7 @@ function baseContract() {
   }
 }
 
-const isMain = import.meta.url === `file://${process.argv[1]}`;
-if (isMain) {
+if (import.meta.main) {
   const { MIN_CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL } = await import("../packages/protocol/src/contract/version.ts");
   const current = readContract(GENERATED);
   const baselines = frozenServers().map(({ name, contract, accepted }) => ({

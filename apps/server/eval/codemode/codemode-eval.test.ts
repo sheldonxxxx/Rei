@@ -11,7 +11,7 @@
 // Rei with a real provider:
 //   REI_EVAL_URL=http://127.0.0.1:8787 REI_EVAL_LOGIN=containers/.secrets/dev-login.json \
 //   REI_EVAL_OUT=/tmp/codemode-run.json npx vitest run --project server apps/server/eval/codemode
-// REI_EVAL_ARMS (off,on), REI_EVAL_ONLY (scenario ids, comma-separated), REI_EVAL_REPEAT (default 1) and
+// It runs with Code mode on, the only way there is now. REI_EVAL_ONLY (scenario ids, comma-separated), REI_EVAL_REPEAT (default 1) and
 // REI_EVAL_LABEL (written into the output, e.g. "inline-budget-1500") narrow or label a run. The stack needs
 // REI_DEMO_TOOLS=1 (the fixture connector) and Code mode available. The inline budget is the server's
 // REI_CODEMODE_INLINE_BUDGET; set it on the stack before a run. `node apps/server/eval/codemode/report.ts <run.json>...`
@@ -21,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_CODEMODE_LIMITS } from "../../src/pi/codemode.ts";
 import { startSignedIn, type TestServer } from "../../test/helpers/server.ts";
 import { type Arm, cleanup, liveClient, purge, type RunMetrics, runOnce, seed } from "./driver.ts";
+import { decide, regrade } from "./report.ts";
 import { SCENARIOS, type SeedIds } from "./scenarios.ts";
 
 const fauxText = (id: string, arm: Arm, ids: SeedIds): string => {
@@ -93,6 +94,44 @@ describe("code mode eval, faux model", () => {
       }, 60_000);
     }
   }
+
+  it("reads whole numbers and either order of a date, and who renews first", () => {
+    const grade = (id: string, answer: string) =>
+      SCENARIOS.find((s) => s.id === id)!.check({ answer, approvals: [] }).length === 0;
+    for (const right of ["7159", "The total is **$7,159.00**.", "7,159"])
+      expect(grade("records-sum", right)).toBe(true);
+    for (const wrong of ["17159", "7159.75", "71590", "1,7159"]) expect(grade("records-sum", wrong)).toBe(false);
+    const dates = "Birch: 2026-12-01 (Q3). Acme: 2027-02-15 (Q4).";
+    for (const right of [
+      "Birch renews first, on 1 December 2026 (Q3). Acme renews on 15 February 2027 (Q4).",
+      `The first to renew is Birch. ${dates}`,
+      `Birch renews before Acme. ${dates}`,
+      `Birch 先續約。 ${dates}`,
+      `Birch 比 Acme 早。 ${dates}`,
+    ])
+      expect(grade("cross-tool", right), right).toBe(true);
+    for (const wrong of [
+      "Acme (2027-02-15, Q4) renews first, before Birch (2026-12-01, Q3).",
+      `Acme renews earlier than Birch. ${dates}`,
+      `Acme 比 Birch 早。 ${dates}`,
+    ])
+      expect(grade("cross-tool", wrong), wrong).toBe(false);
+  });
+
+  it("the report keeps a run that failed as failed, and compares nothing when one arm is missing", async () => {
+    const good = await runScenario(SCENARIOS.find((s) => s.kind === "single")!, "on");
+    expect(good.success).toBe(true);
+    const failed = { ...good, success: false, failures: ["run failed: deadline"] };
+    const { runs: graded } = regrade({ label: "", runs: [good, failed] });
+    expect(graded.map((r) => [r.success, r.failures])).toEqual([
+      [true, []],
+      [false, ["run failed: deadline"]],
+    ]);
+    expect(decide([good])).toEqual({
+      verdict: "no comparison",
+      reasons: ["no runs with Code mode off in this file"],
+    });
+  });
 
   it("a script takes fewer model turns than the same calls made one by one", async () => {
     const by = (id: string, arm: Arm) => runScenario(SCENARIOS.find((s) => s.id === id)!, arm);

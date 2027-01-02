@@ -23,8 +23,7 @@ export function titleProblem(title) {
   return null;
 }
 
-const isMain = import.meta.url === `file://${process.argv[1]}`;
-if (isMain) {
+if (import.meta.main) {
   const title = process.argv[2] ?? process.env.PR_TITLE ?? "";
   const problem = titleProblem(title);
   if (problem) {

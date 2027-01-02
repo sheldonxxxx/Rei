@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Checks the browser wiring on the running stack (run it on the machine where docker runs, from any directory):
-#   containers/smoke-browser.sh
+#   containers/smoke-browser.sh [--max-idle-wait <seconds>]
 # Chromium runs on demand: the container is healthy while it is asleep, a DevTools request starts it, and it stops after
-# BROWSER_IDLE_STOP_S with no client (the last check waits for that, so the run takes over a minute). Chromium is hardened; the control plane reaches its DevTools port and the sandbox does not; the browser has no
+# BROWSER_IDLE_STOP_S with no client (the last check waits for that, so the run takes over a minute;
+# --max-idle-wait leaves it out when the setting is longer). Chromium is hardened; the control plane reaches its DevTools port and the sandbox does not; the browser has no
 # direct way out, and its one way out (the egress proxy's browser listener) answers with a decision, never a hang. It
 # changes nothing and prints PASS/FAIL lines only. Exit status 1 if anything failed. REI_ENV_DIR, REI_PROJECT
 # and REI_NET pick the stack the way ./rei does (stack-env.sh).
 set -uo pipefail
+max_idle_wait=
+[[ ${1:-} == --max-idle-wait ]] && max_idle_wait=${2:-}
 source "$(dirname "$0")/stack-env.sh"
 cd "$(dirname "$0")"
 failures=0
@@ -86,7 +89,9 @@ done
 out=$(in_browser "exec 3<>/dev/tcp/$net.232.3/3128 && printf 'CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n' >&3 && timeout 8 head -n1 <&3")
 report "the token proxy gives the browser no tunnel without a token" "$([[ $out == HTTP/1.1\ 407* ]] && echo ok)"
 
-if [[ ! $was_running =~ ^[1-9][0-9]*$ ]]; then
+if [[ ! $was_running =~ ^[1-9][0-9]*$ && -n $max_idle_wait ]] && ((stop_s > max_idle_wait)); then
+  echo "SKIP  chromium stops only after ${stop_s} s; skipped the idle-stop checks"
+elif [[ ! $was_running =~ ^[1-9][0-9]*$ ]]; then
   # Idle stop and persistence: set a cookie over DevTools, close the connection, wait out the idle stop, wake Chromium
   # again and read the cookie back, removing only the test cookie afterward.
   cdp() { # method, params-json -> the result as JSON on stdout
