@@ -73,6 +73,9 @@ struct ProviderEndpointTab: View {
         }
         InlineError(message: error)
       }
+      if kind == .transcription {
+        ProviderVoiceSettings(model: model)
+      }
     }
     .sheet(item: $editing) { target in
       ProviderEndpointEditor(model: model, kind: kind, target: target, rows: rows ?? []) { saved in

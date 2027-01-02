@@ -40,6 +40,20 @@ enum ChatDraftText {
     return Edit(text: next, mentions: kept, cursor: start + insertedLength)
   }
 
+  /// Inserts dictated text cleanly into an existing draft with smart boundary spaces (mirrors web `spliceVoiceText`).
+  static func spliceVoice(_ text: String, _ start: Int, _ end: Int, _ spoken: String) -> String {
+    let trimmed = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return "" }
+    let ns = text as NSString
+    let safeStart = max(0, min(start, ns.length))
+    let safeEnd = max(safeStart, min(end, ns.length))
+    let before = ns.substring(to: safeStart)
+    let after = ns.substring(from: safeEnd)
+    let needLead = !before.isEmpty && !(before.last?.isWhitespace ?? false)
+    let needTrail = !after.isEmpty && !(after.first?.isWhitespace ?? false)
+    return "\(needLead ? " " : "")\(trimmed)\(needTrail ? " " : "")"
+  }
+
   /// Applies whatever changed between `old` and `new` (one typed or pasted span) to the mentions.
   static func changed(_ old: String, _ mentions: [Value], _ new: String) -> Edit {
     let a = Array(old.utf16)

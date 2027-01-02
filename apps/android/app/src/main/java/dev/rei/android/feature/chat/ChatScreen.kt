@@ -1,8 +1,11 @@
 package dev.rei.android.feature.chat
 
 import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import dev.rei.android.data.AppBehaviorStore
 import dev.rei.android.data.fetchDeviceLocation
 import dev.rei.android.data.hasLocationPermission
 import androidx.activity.compose.BackHandler
@@ -223,6 +226,59 @@ private fun Conversation(
     val motionScale = LocalMotionScale.current
     val agentName = state.agent?.name ?: stringResource(R.string.app_name)
     val pickers = rememberAttachmentPickers(sessionId, chat)
+    val voiceScope = rememberCoroutineScope()
+    val voiceBehaviorStore = remember(context) { AppBehaviorStore.get(context) }
+    val voiceBehavior by voiceBehaviorStore.state.collectAsStateWithLifecycle()
+    val localVoiceAvailability = remember(context) { LocalVoiceEngine.availability(context) }
+    var draftSelection by remember(sessionId) { mutableStateOf(0 to 0) }
+    val latestSelection by rememberUpdatedState(draftSelection)
+    val latestVoiceSettings by rememberUpdatedState(state.voiceSettings)
+    val useOnDeviceVoice = voiceBehavior.useLocalVoice && localVoiceAvailability == LocalVoiceAvailability.Available
+    val latestUseOnDevice by rememberUpdatedState(useOnDeviceVoice)
+    val voiceSession = remember(api, sessionId) {
+        VoiceSession(
+            api = api,
+            sessionId = sessionId,
+            scope = voiceScope,
+            onFinal = { text -> chat.insertVoiceText(text, latestSelection.first, latestSelection.second) },
+            startCapture = { onChunk -> LiveVoiceCapture.start(context, onChunk) },
+            startLocal = LocalVoiceEngine.defaultStarter(context),
+        )
+    }
+    val voiceState by voiceSession.state.collectAsStateWithLifecycle()
+    LaunchedEffect(useOnDeviceVoice, state.voiceSettings) {
+        voiceSession.engine = if (useOnDeviceVoice) VoiceEngineMode.OnDevice else VoiceEngineMode.Server
+        voiceSession.language = state.voiceSettings?.language.orEmpty()
+        voiceSession.vocabulary = state.voiceSettings?.vocabulary.orEmpty()
+    }
+    LaunchedEffect(active) {
+        if (!active) voiceSession.cancel()
+    }
+    DisposableEffect(voiceSession) {
+        onDispose { voiceSession.teardown() }
+    }
+    val micPermissionDeniedMessage = stringResource(R.string.composer_voice_permission_denied)
+    val latestMicDeniedMessage by rememberUpdatedState(micPermissionDeniedMessage)
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            voiceSession.engine = if (latestUseOnDevice) VoiceEngineMode.OnDevice else VoiceEngineMode.Server
+            voiceSession.language = latestVoiceSettings?.language.orEmpty()
+            voiceSession.vocabulary = latestVoiceSettings?.vocabulary.orEmpty()
+            voiceSession.start()
+        } else {
+            notices?.show(latestMicDeniedMessage)
+        }
+    }
+    val startDictation: () -> Unit = {
+        voiceSession.engine = if (latestUseOnDevice) VoiceEngineMode.OnDevice else VoiceEngineMode.Server
+        voiceSession.language = latestVoiceSettings?.language.orEmpty()
+        voiceSession.vocabulary = latestVoiceSettings?.vocabulary.orEmpty()
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (granted) voiceSession.start() else micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
@@ -303,7 +359,10 @@ private fun Conversation(
         if (contextData != null && composerContext?.loading == false) composerContext.reload()
     }
     LaunchedEffect(active, state.busy, state.ready) {
-        if (active && state.ready) chat.refreshBusySendMode()
+        if (active && state.ready) {
+            chat.refreshBusySendMode()
+            chat.refreshVoiceSettings()
+        }
     }
 
     // ---- scrolling -----------------------------------------------------------------------------------------------
@@ -573,6 +632,8 @@ private fun Conversation(
                         draftCursor = state.draftCursor,
                         busySendMode = state.busySendMode,
                         referenceError = state.referenceError,
+                        voice = voiceState,
+                        voiceAvailable = true,
                     ),
                     onDraftChange = chat::editDraft,
                     onSend = { chat.send() },
@@ -604,6 +665,12 @@ private fun Conversation(
                         val pendingId = state.messages.firstOrNull { it.approval?.status == "pending" }?.id
                         if (pendingId != null) chat.focusMessage(pendingId)
                     },
+                    onVoiceStart = startDictation,
+                    onVoiceStop = voiceSession::stop,
+                    onVoiceCancel = voiceSession::cancel,
+                    onVoiceKeepPreview = voiceSession::keepPreview,
+                    onVoiceDismissError = voiceSession::clearError,
+                    onSelectionChange = { start, end -> draftSelection = start to end },
                 )
             }
         }

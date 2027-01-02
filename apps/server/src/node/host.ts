@@ -28,6 +28,7 @@ import { NodeMediaWorker } from "./ffmpeg.ts";
 import { FolderFileObjectStore } from "./folder-object-store.ts";
 import { GarageFileObjectStore } from "./garage-object-store.ts";
 import { GatewayImages } from "./gateway-images.ts";
+import { GatewayVoice } from "./gateway-voice.ts";
 import { openPiStorage } from "./pi-storage.ts";
 import { NodePrivateSnapshots } from "./private-snapshots.ts";
 import { QdrantStore } from "./qdrant-store.ts";
@@ -269,6 +270,9 @@ export async function createNodeHost(config: NodeConfig, options: NodeHostOption
     storageProbe: options.storageProbe ?? storageProbe(config.dataDir, config.backup.stagingDir),
     ...(config.imageGateway
       ? { images: new GatewayImages(config.imageGateway, () => standin.read(), options.fetchImpl) }
+      : {}),
+    ...(config.control.gatewayUrl
+      ? { voice: new GatewayVoice(config.control.gatewayUrl, () => standin.read(), options.fetchImpl) }
       : {}),
     media: new NodeMediaWorker({ spoolDir: join(config.dataDir, "media-spool") }),
     webTools: { ...options.web },

@@ -360,6 +360,8 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Rei.plist;
 				INFOPLIST_KEY_NSLocationUsageDescription = "Rei uses your location only when you attach it to a message or approve an agent's location request.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Rei uses your microphone only while you dictate a message.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Rei uses on-device speech recognition to transcribe your voice locally on this Mac.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -385,6 +387,8 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Rei.plist;
 				INFOPLIST_KEY_NSLocationUsageDescription = "Rei uses your location only when you attach it to a message or approve an agent's location request.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Rei uses your microphone only while you dictate a message.";
+				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Rei uses on-device speech recognition to transcribe your voice locally on this Mac.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",

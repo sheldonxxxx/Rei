@@ -84,6 +84,7 @@ import dev.rei.android.feature.settings.TriggerEditorScreen
 import dev.rei.android.feature.settings.TriggersScreen
 import dev.rei.android.feature.settings.TwoFactorScreen
 import dev.rei.android.feature.settings.UsageScreen
+import dev.rei.android.feature.settings.VoiceSettingsScreen
 import dev.rei.android.feature.viewer.FileViewerScreen
 import dev.rei.android.ui.components.EmptyState
 import dev.rei.android.ui.components.LocalWorkspaceOpener
@@ -497,6 +498,7 @@ fun ReiNavHost(nav: NavHostController, env: ShellEnv, modifier: Modifier = Modif
                 )
                 ProviderSection.Embeddings -> EmbeddingScreen(env.api, pop)
                 ProviderSection.Search -> SearchProvidersScreen(env.api, pop)
+                ProviderSection.Voice -> VoiceSettingsScreen(env.api, pop)
             }
         }
         composable<SettingsProviderFormRoute> { entry ->

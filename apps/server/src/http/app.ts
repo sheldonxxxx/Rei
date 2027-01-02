@@ -8,6 +8,8 @@ import type {
   ImageModel,
   ImageSettings,
   UpdateModelSettingsRequest,
+  VoiceModel,
+  VoiceSettings,
 } from "@rei/protocol";
 import {
   AGENT_DESCRIPTION_MAX_CHARS,
@@ -154,9 +156,11 @@ import {
   updateSessionRoute,
   updateTimeZoneRoute,
   updateTitleSettingsRoute,
+  updateVoiceSettingsRoute,
   uploadAttachmentRoute,
   usageCallersRoute,
   usageRoute,
+  voiceSettingsRoute,
 } from "@rei/protocol";
 import type { Context } from "hono";
 import { Hono } from "hono";
@@ -241,6 +245,7 @@ import { badRequest, HttpError, notFound, unauthenticated } from "../util/errors
 import { newId } from "../util/ids.ts";
 import { classifyError, type Logger } from "../util/log.ts";
 import { knownTimeZone } from "../util/time.ts";
+import { FAUX_VOICE_MODEL, isVoiceModelId, readVoiceSettings, writeVoiceSettings } from "../voice/settings.ts";
 import { API_CSP, securityHeaders, serveWeb, type WebAssets } from "./assets.ts";
 import { ContractViolation, mountRoute } from "./contract.ts";
 import { withUpload } from "./multipart.ts";
@@ -269,6 +274,8 @@ export interface AppDeps {
   modelCatalog?: ModelCatalog;
   /** Image models for Settings → Providers → Images (the gateway's GET /image/models). */
   images?: Pick<ImageWorker, "models">;
+  /** Voice input models for Settings → Providers → Transcription (the gateway's GET /voice/models). */
+  voice?: { models(signal?: AbortSignal): Promise<VoiceModel[]>; faux?: boolean };
   /** How chats get their titles (GET and PUT /api/settings/titles). */
   titles?: TitleService;
   /** Whether finished chats are reviewed in the background for memory (GET and PUT /api/settings/memory-extraction). */
@@ -1085,6 +1092,35 @@ export function createApp(deps: AppDeps): Hono {
     );
     log.info("images.settings_changed", { fields: Object.keys(body).join(",") });
     return imageSettings();
+  });
+  const voiceSettings = async (): Promise<VoiceSettings> => {
+    let models: VoiceModel[] = [];
+    if (deps.voice?.faux) {
+      models = [FAUX_VOICE_MODEL];
+    } else if (deps.voice) {
+      try {
+        models = await deps.voice.models();
+      } catch {
+        // the gateway is down: the saved choice still shows, marked missing
+      }
+    }
+    return { ...readVoiceSettings(store), models };
+  };
+  mountRoute(app, voiceSettingsRoute, contract, voiceSettings);
+  mountRoute(app, updateVoiceSettingsRoute, contract, async (_c, { body }) => {
+    if (typeof body.voiceModel === "string" && !isVoiceModelId(body.voiceModel))
+      throw badRequest("bad_request", "Name the voice model as <provider>/<model>.");
+    store.tx(() =>
+      writeVoiceSettings(store, {
+        ...(body.voiceModel !== undefined ? { voiceModel: body.voiceModel } : {}),
+        ...(body.mode !== undefined ? { mode: body.mode } : {}),
+        ...(body.language !== undefined ? { language: body.language } : {}),
+        ...(body.vocabulary !== undefined ? { vocabulary: body.vocabulary } : {}),
+        ...(body.autoSend !== undefined ? { autoSend: body.autoSend } : {}),
+      }),
+    );
+    log.info("voice.settings_changed", { fields: Object.keys(body).join(",") });
+    return voiceSettings();
   });
   mountRoute(app, saveProviderRoute, contract, (_c, { body }) =>
     providers().save({

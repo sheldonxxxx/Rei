@@ -32,6 +32,7 @@ import { isPublicReadHost } from "./node/public-read-host.ts";
 import { SearchSetup } from "./node/search-setup.ts";
 import { FileSecretStore } from "./node/secretstore.ts";
 import { subscriptionSearch } from "./node/subscription-search.ts";
+import { attachGatewayVoiceWs } from "./node/voice-ws.ts";
 
 process.umask(0o077); // every file the gateway creates is private to its user
 const config = loadConfig();
@@ -128,8 +129,8 @@ const listeners = [
   ...config.hosts.map((host) => ({ kind: "internal", app: apps.internal, host, port: config.port })),
   ...(config.sharedListen ? [{ kind: "shared", app: apps.shared, ...config.sharedListen }] : []),
 ];
-const servers = listeners.map(({ kind, app, host, port }) =>
-  serve({ fetch: app.fetch, port, hostname: host }, (info) => {
+const servers = listeners.map(({ kind, app, host, port }) => {
+  const server = serve({ fetch: app.fetch, port, hostname: host }, (info) => {
     log.info("gateway.listening", {
       version: config.version,
       listener: kind,
@@ -137,15 +138,18 @@ const servers = listeners.map(({ kind, app, host, port }) =>
       port: info.port,
       upstreams: config.upstreams.length,
     });
-  }),
-);
+  });
+  const closeVoice = kind === "internal" ? attachGatewayVoiceWs(server, apps.voice) : () => {};
+  return { server, closeVoice };
+});
 
 for (const signal of ["SIGTERM", "SIGINT"] as const) {
   process.on(signal, () => {
     log.info("gateway.stopping", { signal });
     clearInterval(pruneTimer);
     clearInterval(recoveryTimer);
-    for (const server of servers) {
+    for (const { server, closeVoice } of servers) {
+      closeVoice();
       server.close();
       if ("closeAllConnections" in server) server.closeAllConnections();
     }

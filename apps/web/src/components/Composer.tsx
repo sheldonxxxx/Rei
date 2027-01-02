@@ -53,10 +53,13 @@ import { isImeKey } from "../lib/ime.ts";
 import { formatLocationCoords, formatLocationSummary, getBrowserLocation } from "../lib/location.ts";
 import { replyAuthorLabel } from "../lib/replyReference.ts";
 import { useDismiss } from "../lib/useDismiss.ts";
+import { formatVoiceElapsed, spliceVoiceText, useVoiceDictation } from "../stream/voiceTranscribe.ts";
 import { ContextUsage } from "./ContextUsage.tsx";
 import { DraftAttachments } from "./DraftAttachments.tsx";
 import { FilePreview } from "./FilePreview.tsx";
 import { Icon } from "./Icon.tsx";
+import { IconButton } from "./IconButton.tsx";
+import { InlineAlert } from "./InlineAlert.tsx";
 import { LibraryPicker } from "./LibraryPicker.tsx";
 import { ReplyQuote } from "./ReplyQuote.tsx";
 import { Tip } from "./Tip.tsx";
@@ -172,6 +175,10 @@ export function Composer({
   const [skillsLoading, setSkillsLoading] = useState(false);
   const [skillsError, setSkillsError] = useState("");
   const [sending, setSending] = useState(false);
+  const [voiceAutoSend, setVoiceAutoSend] = useState(false);
+  const [voiceSendTick, setVoiceSendTick] = useState(0);
+  const voiceSelection = useRef<{ start: number; end: number }>({ start: 0, end: 0 });
+  const sendRef = useRef<() => Promise<void>>(async () => {});
   /** One request id per unchanged draft: a resend after a lost reply is de-duplicated by the server. */
   const requestRef = useRef<{ key: string; id: string } | null>(null);
   const [picker, setPicker] = useState<{
@@ -261,6 +268,69 @@ export function Composer({
       mounted.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (!api?.getVoiceSettings) return;
+    let active = true;
+    void api
+      .getVoiceSettings()
+      .then((s) => {
+        if (active && s) setVoiceAutoSend(Boolean(s.autoSend));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [api]);
+
+  const handleVoiceFinal = useCallback(
+    (spoken: string) => {
+      const { text: currentText, mentions: currentMentions } = now.current;
+      const start = Math.max(0, Math.min(voiceSelection.current.start, currentText.length));
+      const end = Math.max(start, Math.min(voiceSelection.current.end, currentText.length));
+      const spliced = spliceVoiceText(currentText, start, end, spoken);
+      if (!spliced) {
+        ref.current?.focus();
+        return;
+      }
+      const next = replaceDraft(currentText, currentMentions, start, end, spliced);
+      restoreCursor.current = next.cursor;
+      savedSelection.current = { start: next.cursor, end: next.cursor };
+      setText(next.text);
+      setMentions(next.mentions);
+      setPicker(null);
+      if (voiceAutoSend) {
+        setVoiceSendTick((t) => t + 1);
+      }
+      requestAnimationFrame(() => ref.current?.focus());
+    },
+    [voiceAutoSend],
+  );
+
+  const voice = useVoiceDictation({
+    sessionId,
+    onFinal: handleVoiceFinal,
+    onNotice: setNotice,
+  });
+
+  useEffect(() => {
+    if (voiceSendTick === 0) return;
+    void sendRef.current();
+  }, [voiceSendTick]);
+
+  useEffect(() => {
+    if (!voice.active) return;
+    const onGlobalKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        voice.cancel();
+      } else if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        voice.stop();
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, [voice]);
 
   useEffect(() => {
     if (!sessionId || typeof indexedDB === "undefined") return;
@@ -878,6 +948,7 @@ export function Composer({
     }
     ref.current?.focus();
   }
+  sendRef.current = send;
   /**
    * The last change of a composition still counts as composing (Chrome sends none after it), so the `/` list, which stays
    * shut meanwhile, looks at the finished word here.
@@ -926,6 +997,19 @@ export function Composer({
     return false;
   }
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (voice.active) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        voice.cancel();
+        return;
+      }
+      if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
+        e.preventDefault();
+        voice.stop();
+        return;
+      }
+      return;
+    }
     if (pickerKeys(e) || isImeKey(e)) return;
     if (e.key === "Escape" && !picker && replyTo) {
       e.preventDefault();
@@ -1172,6 +1256,7 @@ export function Composer({
           className={cn(
             "composer-box grid cursor-text grid-cols-[36px_minmax(0,1fr)_auto] gap-x-2 rounded-3xl border border-control-border bg-card p-2 max-md:grid-cols-[44px_minmax(0,1fr)_auto] transition-[border-color,box-shadow] duration-150 has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-3 has-[textarea:focus-visible]:ring-ring/30",
             files.length > 0 && "has-attachments",
+            voice.active && "border-ring ring-3 ring-ring/20",
           )}
           onClick={(e) => {
             if (e.target === e.currentTarget) ref.current?.focus();
@@ -1239,6 +1324,7 @@ export function Composer({
             className={cn(
               "composer-editor relative row-start-2 min-w-0 self-center transition-[margin,padding] duration-[280ms] ease-[cubic-bezier(.22,1,.36,1)] motion-reduce:transition-none",
               files.length > 0 ? "col-span-full mx-2 pb-11 max-md:pb-13" : "col-start-2",
+              voice.active && "invisible",
             )}
           >
             <div
@@ -1336,21 +1422,102 @@ export function Composer({
               enterKeyHint="send"
             />
           </div>
-          <div className="composer-actions z-2 col-start-3 row-start-2 self-end">
-            <Tip label={running ? "Stop" : "Send"}>
-              <Button
+          {voice.active && (
+            <div
+              className={cn(
+                "z-2 row-start-2 min-h-9 max-h-[40vh] min-w-0 self-center overflow-y-auto whitespace-pre-wrap break-words bg-card py-1.5 font-[inherit] text-base leading-6",
+                files.length > 0 ? "col-span-full mx-2 pb-11 max-md:pb-13" : "col-start-2",
+              )}
+              role="status"
+              aria-live="polite"
+              aria-label="Live voice preview"
+            >
+              <span>{text.slice(0, Math.min(voiceSelection.current.start, text.length))}</span>
+              {(() => {
+                const preview =
+                  voice.status === "connecting"
+                    ? "Connecting…"
+                    : voice.status === "finalizing"
+                      ? voice.interimText || "Finalizing…"
+                      : voice.interimText || (voice.streaming ? "Listening…" : "Recording…");
+                const before = text.slice(0, Math.min(voiceSelection.current.start, text.length));
+                const after = text.slice(Math.min(voiceSelection.current.end, text.length));
+                const needLead = before.length > 0 && !/\s$/.test(before);
+                const needTrail = after.length > 0 && !/^\s/.test(after);
+                return (
+                  <>
+                    {needLead ? " " : ""}
+                    <span className="text-muted-foreground">{preview}</span>
+                    {needTrail ? " " : ""}
+                  </>
+                );
+              })()}
+              <span>{text.slice(Math.min(voiceSelection.current.end, text.length))}</span>
+            </div>
+          )}
+          <div className="composer-actions z-2 col-start-3 row-start-2 flex items-center gap-1.5 self-end">
+            {voice.active && (
+              <>
+                <span className="inline-flex items-center gap-0.5 px-1" aria-hidden="true">
+                  {[0.45, 0.9, 0.7, 0.5].map((weight) => (
+                    <span
+                      key={weight}
+                      className="w-0.5 rounded-full bg-primary transition-[height] duration-100 motion-reduce:transition-none"
+                      style={{
+                        height: `${Math.max(4, Math.min(16, Math.round(4 + voice.level * 12 * weight)))}px`,
+                      }}
+                    />
+                  ))}
+                </span>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {formatVoiceElapsed(voice.elapsedMs)}
+                </span>
+                <IconButton icon="close" label="Cancel dictation" onClick={() => voice.cancel()} />
+                <IconButton
+                  icon="stop"
+                  label="Stop dictating"
+                  tooltip={voice.status === "finalizing" ? "Finalizing…" : "Stop dictating"}
+                  variant="default"
+                  size="icon"
+                  className="max-md:size-11"
+                  disabled={voice.status === "finalizing"}
+                  onClick={() => voice.stop()}
+                />
+              </>
+            )}
+            {!voice.active && api && (
+              <IconButton
+                icon="mic"
+                label="Dictate"
+                variant="ghost"
+                size="icon"
+                className="text-muted-foreground max-md:size-11"
+                disabled={!restored || sending || compacting}
+                onClick={() => {
+                  voice.clearError();
+                  const el = ref.current;
+                  const start = el?.selectionStart ?? savedSelection.current.start ?? text.length;
+                  const end = el?.selectionEnd ?? savedSelection.current.end ?? start;
+                  voiceSelection.current = { start, end };
+                  setPicker(null);
+                  void voice.start();
+                }}
+              />
+            )}
+            {!voice.active && (
+              <IconButton
+                icon={running ? "stop" : "send"}
+                label={running ? "Stop" : "Send message"}
+                tooltip={running ? "Stop" : "Send"}
                 type={running ? "button" : "submit"}
                 variant={running ? "outline" : "default"}
                 size="icon"
                 className="max-md:size-11"
                 onClick={running ? onStop : undefined}
                 disabled={running ? stopping : empty || blocked || sending || sendReason !== ""}
-                aria-label={running ? "Stop" : "Send message"}
                 aria-describedby={running ? stopDescriptionId : sendDescriptionId}
-              >
-                <Icon name={running ? "stop" : "send"} />
-              </Button>
-            </Tip>
+              />
+            )}
           </div>
         </div>
         {attachedLocation && (
@@ -1404,6 +1571,24 @@ export function Composer({
           <p id={`${menuId}-reason`} className="sr-only">
             {sendReason}
           </p>
+        )}
+        {voice.error && (
+          <InlineAlert
+            tone="error"
+            className="mt-2"
+            action={
+              <div className="flex items-center gap-1">
+                {voice.error.keepablePreview && (
+                  <Button type="button" variant="ghost" size="sm" onClick={voice.keepPreview}>
+                    Keep preview
+                  </Button>
+                )}
+                <IconButton icon="close" label="Dismiss voice error" onClick={voice.clearError} />
+              </div>
+            }
+          >
+            {voice.error.message}
+          </InlineAlert>
         )}
         {notice && (
           <p className="composer-notice mx-3 mt-1.5 text-xs text-muted-foreground" role="status">

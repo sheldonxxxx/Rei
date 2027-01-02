@@ -205,6 +205,11 @@ export class CallerRegistry {
     };
   }
 
+  /** Rei's own caller entry (from the environment). */
+  rei(): Caller {
+    return this.#rei;
+  }
+
   /** The caller this bearer token belongs to, or null. */
   async authenticate(token: string): Promise<Caller | null> {
     if (!token) return null;

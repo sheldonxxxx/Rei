@@ -40,6 +40,8 @@ import type {
   UpdateModelSettingsRequest,
   UpdateTimeZoneRequest,
   UpdateTitleSettingsRequest,
+  UpdateVoiceSettingsRequest,
+  VoiceSettings,
 } from "../api.ts";
 import type {
   BackupPasswordResponse,
@@ -70,6 +72,9 @@ import {
   type ScanProviderModelsResponse,
   type SearchSetupSettings,
   type SetAudioInputRequest,
+  VOICE_MODEL_APIS,
+  VOICE_MODES,
+  type VoiceModel,
   type WebSearchSetupStatus,
 } from "../gateway.ts";
 import { SANDBOX_NETWORK_MODES, type SandboxNetworkSettings, type UpdateSandboxNetworkRequest } from "../network.ts";
@@ -758,6 +763,34 @@ export const CheckImageModelResponseSchema = obj({
 });
 true satisfies Same<Static<typeof CheckImageModelResponseSchema>, CheckImageModelResponse>;
 
+const VoiceModelSchema = obj({
+  id: str(),
+  provider: str(),
+  providerName: str(),
+  model: str(),
+  api: oneOf(VOICE_MODEL_APIS),
+  streaming: bool(),
+  supportsSmart: bool(),
+});
+true satisfies Same<Static<typeof VoiceModelSchema>, VoiceModel>;
+export const VoiceSettingsSchema = obj({
+  voiceModel: nullable(str()),
+  mode: oneOf(VOICE_MODES),
+  language: str(),
+  vocabulary: arr(str()),
+  autoSend: bool(),
+  models: arr(VoiceModelSchema),
+});
+true satisfies Same<Static<typeof VoiceSettingsSchema>, VoiceSettings>;
+export const UpdateVoiceSettingsRequestSchema = obj({
+  voiceModel: opt(nullable(str({ maxLength: 200 }))),
+  mode: opt(oneOf(VOICE_MODES)),
+  language: opt(str({ maxLength: 32 })),
+  vocabulary: opt(arr(str({ maxLength: 64 }), { maxItems: 200 })),
+  autoSend: opt(bool()),
+});
+true satisfies Same<Static<typeof UpdateVoiceSettingsRequestSchema>, UpdateVoiceSettingsRequest>;
+
 const FetchProviderSchema = oneOf(FETCH_PROVIDER_IDS);
 const FetchSelectionFields = {
   providers: arr(FetchProviderSchema),
@@ -912,6 +945,22 @@ export const updateImageSettingsRoute = defineRoute({
   description: 'Errors: "bad_request" (a model id that is not `<provider>/<model>`).',
   body: UpdateImageSettingsRequestSchema,
   response: ImageSettingsSchema,
+});
+export const voiceSettingsRoute = defineRoute({
+  method: "GET",
+  path: "/api/settings/voice",
+  tag: "settings",
+  summary: "Voice input defaults and the streaming or batch transcription models the gateway offers now.",
+  response: VoiceSettingsSchema,
+});
+export const updateVoiceSettingsRoute = defineRoute({
+  method: "PUT",
+  path: "/api/settings/voice",
+  tag: "settings",
+  summary: "Change the voice input model, mode, language, glossary or auto-send preference.",
+  description: 'Errors: "bad_request" (a model id that is not `<provider>/<model>`).',
+  body: UpdateVoiceSettingsRequestSchema,
+  response: VoiceSettingsSchema,
 });
 export const searchStatusRoute = defineRoute({
   method: "GET",
@@ -1125,6 +1174,8 @@ export const settingsRoutes = [
   checkImageModelRoute,
   imageSettingsRoute,
   updateImageSettingsRoute,
+  voiceSettingsRoute,
+  updateVoiceSettingsRoute,
   searchStatusRoute,
   searchSettingsRoute,
   saveSearchSettingsRoute,

@@ -40,7 +40,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/api": { target: process.env.REI_API ?? "http://localhost:8787", changeOrigin: false },
+      "/api": { target: process.env.REI_API ?? "http://localhost:8787", changeOrigin: false, ws: true },
     },
   },
   build: { outDir: "dist", sourcemap: false },
