@@ -1,6 +1,6 @@
 import { statSync, writeFileSync } from "node:fs";
 import { GMAIL_MCP_URL } from "@rei/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { McpRig } from "./mcp-rig.ts";
 import { startMcpRig } from "./mcp-rig.ts";
 import { AUTH_URL, MCP_URL } from "./mcp-world.ts";
@@ -233,6 +233,11 @@ describe("connector create and probe", () => {
     const methods = rig.world.seen.filter((s) => s.url === MCP_URL).map((s) => (s.body as { method?: string })?.method);
     expect(methods).toContain("server/discover");
     expect(methods).toContain("initialize");
+    // Each session it opened is ended there, and not left to time out.
+    const opened = methods.filter((m) => m === "initialize").length;
+    const ended = () =>
+      rig.world.seen.filter((s) => s.method === "DELETE" && s.headers["mcp-session-id"] === "sess-1").length;
+    await vi.waitFor(() => expect(ended()).toBe(opened));
   });
 
   it("patch renames, sets and drops a token; delete forgets everything", async () => {

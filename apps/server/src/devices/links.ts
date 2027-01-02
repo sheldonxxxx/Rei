@@ -83,6 +83,8 @@ export interface DeviceLinksDeps {
 
 const DEFAULT_TRANSFER_LIMIT = 100 * 1024 * 1024;
 const OFFLINE = "The device is offline.";
+/** How long a new connection may take to say `hello`. */
+const HELLO_TIMEOUT_MS = 30_000;
 const checkFrame = compile(DeviceToServerSchema);
 
 interface PendingCall {
@@ -169,6 +171,8 @@ interface Link {
   readonly transfers: Map<string, Transfer>;
   /** Events are delivered in the order they arrived, files included (a file waits for its checksum). */
   delivery: Promise<void>;
+  /** Closes a connection that never says `hello`. */
+  greeting?: ReturnType<typeof setTimeout>;
 }
 
 export class DeviceLinks {
@@ -214,6 +218,11 @@ export class DeviceLinks {
       this.#pending.set(device.id, pending);
     }
     pending.add(link);
+    // Not greeting leaves it open for good otherwise: nothing else closes a connection that says nothing.
+    link.greeting = setTimeout(() => {
+      link.socket.close(1008, "no hello");
+      this.#closed(link);
+    }, HELLO_TIMEOUT_MS);
     let gone = false;
     return {
       text: (text) => {
@@ -460,6 +469,7 @@ export class DeviceLinks {
 
   #hello(link: Link, message: Extract<DeviceToServer, { type: "hello" }>): void {
     if (link.closed) return;
+    clearTimeout(link.greeting);
     const pending = this.#pending.get(link.deviceId);
     if (pending) {
       pending.delete(link);
@@ -616,6 +626,7 @@ export class DeviceLinks {
   /** Settles everything the link had open; `announce` is false when a newer link of the device takes over. */
   #closed(link: Link, announce = true): void {
     link.closed = true;
+    clearTimeout(link.greeting);
     const pending = this.#pending.get(link.deviceId);
     if (pending) {
       pending.delete(link);

@@ -13,12 +13,17 @@ export class SqliteAttempts implements AttemptSink {
   readonly #db: DatabaseSync;
   readonly #now: () => number;
   readonly #maxAgeMs: number;
+  readonly #onPruneError: ((error: unknown) => void) | undefined;
 
-  constructor(file: string, options: { now?: () => number; maxAgeMs?: number } = {}) {
+  constructor(
+    file: string,
+    options: { now?: () => number; maxAgeMs?: number; onPruneError?: (error: unknown) => void } = {},
+  ) {
     if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
     this.#db = new DatabaseSync(file);
     this.#now = options.now ?? Date.now;
     this.#maxAgeMs = options.maxAgeMs ?? ATTEMPT_RETENTION_MS;
+    this.#onPruneError = options.onPruneError;
     this.#db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = NORMAL;
@@ -81,7 +86,12 @@ export class SqliteAttempts implements AttemptSink {
   }
 
   prune(): void {
-    this.#db.prepare("DELETE FROM render_attempts WHERE ts < ?").run(this.#now() - this.#maxAgeMs);
+    try {
+      this.#db.prepare("DELETE FROM render_attempts WHERE ts < ?").run(this.#now() - this.#maxAgeMs);
+    } catch (error) {
+      // As in `record`: on a full disk the reader goes on, and the next hour tries again.
+      this.#onPruneError?.(error);
+    }
   }
 
   /** The rows of the window, oldest first, in the shape the statistics read. */

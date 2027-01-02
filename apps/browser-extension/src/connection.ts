@@ -60,7 +60,7 @@ export interface ConnectionDeps {
   onDownloadDir?(dir: string | undefined): void;
   /** Browser settings from Rei Link (tab placement), in `ready` and on later updates. */
   onSettings?(settings: BrowserSettings): void;
-  /** The link to Rei Link closed after it was up: let go of every tab. */
+  /** The link to Rei Link closed after it was up, or the owner ended it: let go of every tab. */
   onDisconnect(): void;
   onState(state: ConnectionState): void;
   setTimeout(fn: () => void, ms: number): unknown;
@@ -584,6 +584,7 @@ export class RelayConnection {
       socket.onclose = socket.onerror = socket.onmessage = socket.onopen = null;
       socket.close();
     }
+    if (this.#state.state === "connected") this.#deps.onDisconnect();
   }
 
   #clearTimer(): void {

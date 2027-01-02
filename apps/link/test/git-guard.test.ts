@@ -224,6 +224,22 @@ describe("the git guard", () => {
     expect(failures).toEqual([]);
   });
 
+  it("does not scan the folder again for a file that came and went", async () => {
+    const { paths, app } = repoFolder();
+    const watched = guardFor(app, paths.home);
+    await startWatching(watched, app);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const check = vi.spyOn(watched.guard, "check");
+    for (let i = 0; i < 20; i++) {
+      writeFileSync(join(app, `tmp-${i}`), "");
+      rmSync(join(app, `tmp-${i}`));
+    }
+    mkdirSync(join(app, "src/new/.git"), { recursive: true });
+    await until(() => watched.moved.length === 1, WATCH_MS);
+    expect(check.mock.calls.map(([dir]) => dir)).not.toContain(app);
+    check.mockRestore();
+  });
+
   it("follows folders that are moved and made again", async () => {
     const { paths, app } = repoFolder();
     const watched = guardFor(app, paths.home);

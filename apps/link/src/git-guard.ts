@@ -10,7 +10,7 @@
 // trusts none, whoever made it. Instead the sandbox ends as soon as it has nothing to do, and before a command runs
 // outside it (env.ts): a repository made while no sandbox runs is known, and read only, from the next start on.
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, readlinkSync, renameSync } from "node:fs";
+import { lstatSync, readlinkSync, renameSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { readJson, removeFile, writePrivateJson } from "./files.ts";
 import { isOwnChange, openAsOwner } from "./owner-access.ts";
@@ -210,7 +210,12 @@ export class GitGuard {
     const parts = relative(folder, path).split(sep);
     const at = parts.indexOf(".git");
     let target = at >= 0 ? join(folder, ...parts.slice(0, at + 1)) : path;
-    if (at < 0 && !existsSync(target)) target = dirname(target);
+    if (at < 0 && !pathExists(target)) {
+      // Gone again. What is new beside it has its own event, so a look at the one name is enough: a scan of the whole
+      // folder for each temporary file of a build would keep Rei Link from its other work.
+      target = join(dirname(path), ".git");
+      if (!pathExists(target)) return;
+    }
     this.#pending.add(target);
     if (!this.#timer)
       this.#timer = setTimeout(() => {

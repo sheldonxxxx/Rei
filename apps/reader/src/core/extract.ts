@@ -102,6 +102,36 @@ export function extractHtml(html: string, url: string): ExtractedPage {
   return finish({ ...read, quality: "success" });
 }
 
+/** Real pages stay far below this. Readability takes seconds from a thousand levels on, and deeper ones end the stack. */
+const MAX_DEPTH = 400;
+const WORDLESS = new Set(["script", "style", "noscript", "template"]);
+
+/** Whether the tree is too deep to read properly, and then its words without the structure. It walks without recursion. */
+// biome-ignore lint/suspicious/noExplicitAny: linkedom does not export its document types
+function plainText(root: any): { tooDeep: boolean; text: string } {
+  const words: string[] = [];
+  let depth = 0;
+  let deepest = 0;
+  let node = root;
+  while (node) {
+    if (node.nodeType === 3) words.push(node.nodeValue ?? "");
+    const inside = WORDLESS.has(String(node.nodeName).toLowerCase()) ? null : node.firstChild;
+    if (inside) {
+      node = inside;
+      deepest = Math.max(deepest, ++depth);
+      continue;
+    }
+    while (node !== root && !node.nextSibling) {
+      node = node.parentNode;
+      depth--;
+    }
+    if (node === root) break;
+    node = node.nextSibling;
+  }
+  const tooDeep = deepest > MAX_DEPTH;
+  return { tooDeep, text: tooDeep ? clean(words.join(" ")) : "" };
+}
+
 /** Readability's article, or the whole body when Readability finds nothing or only a scrap of a longer page. */
 function readHtml(
   html: string,
@@ -109,6 +139,8 @@ function readHtml(
   base: string,
   title: string,
 ): { title: string; text: string; extractor: "readability" | "body" } {
+  const words = plainText(first.document.body ?? first.document.documentElement);
+  if (words.tooDeep) return { title, text: words.text, extractor: "body" };
   const bodyText = clean(first.document.body?.textContent);
 
   let article: { title: string; text: string } | undefined;

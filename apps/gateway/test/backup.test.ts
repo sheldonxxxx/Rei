@@ -1,6 +1,6 @@
 // GET /backup: the gateway's state as files, for the control plane's backups. Admin scope only, never on the shared app.
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -93,6 +93,16 @@ describe("GET /backup", () => {
     db.close();
     // No scratch files are left in the data directory.
     expect(readFileSync(join(dir, "models.json"), "utf8")).toContain("accepted");
+  });
+
+  it("fails when a secret file is there but cannot be read, and not when there is none yet", async () => {
+    const both = apps(true);
+    const { secretDir } = dataPaths(dir);
+    // A link that leads back to itself: it is listed, and reading it fails for any user.
+    symlinkSync(join(secretDir, "loop.json"), join(secretDir, "loop.json"));
+    expect((await get(both.internal, REI)).status).toBe(500);
+    rmSync(secretDir, { recursive: true });
+    expect((await get(both.internal, REI)).status).toBe(200);
   });
 
   it("needs the admin scope and does not exist on the shared app", async () => {

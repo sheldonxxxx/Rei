@@ -52,6 +52,8 @@ const MAX_PENDING = 5;
 const REFRESH_SKEW_MS = 60_000;
 const DEFAULT_TOOLS_TTL_MS = 10 * 60_000;
 const CONNECT_TIMEOUT_MS = 20_000;
+/** How long the goodbye to a server with sessions may take. */
+const END_SESSION_TIMEOUT_MS = 5_000;
 const PROBE_TIMEOUT_MS = 15_000;
 const NAME_MAX = 80;
 /** 4xx statuses a server gives for something other than the request's shape or arguments. */
@@ -281,6 +283,23 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
       throw new HttpError(502, MCP_ERROR_CODES.connectorUnreachable, `Could not reach the server: ${describe(cause)}`);
     }
     await res.body?.cancel().catch(() => {});
+    const session = res.headers.get("mcp-session-id");
+    if (session) {
+      // The question opened a session that nothing will use.
+      void deps
+        .fetch(url, {
+          method: "DELETE",
+          headers: {
+            "mcp-session-id": session,
+            "mcp-protocol-version": "2025-06-18",
+            ...(token ? { [tokenHeader ?? "authorization"]: tokenHeader ? token : `Bearer ${token}` } : {}),
+          },
+          redirect: tokenHeader ? "error" : "manual",
+          signal: AbortSignal.timeout(END_SESSION_TIMEOUT_MS),
+        })
+        .then((ended) => ended.body?.cancel())
+        .catch(() => {});
+    }
     if (res.status !== 401) return { unauthorized: false };
     const params = extractWWWAuthenticateParams(res);
     return {
@@ -684,6 +703,20 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     return token;
   }
 
+  /**
+   * Ends the session on the server too, which otherwise keeps it until it times out there. The caller has its answer and
+   * does not wait for this; a server without sessions is not asked.
+   */
+  async function endSession(client: Client, transport: StreamableHTTPClientTransport): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, END_SESSION_TIMEOUT_MS);
+    });
+    await Promise.race([transport.terminateSession().catch(() => {}), limit]);
+    clearTimeout(timer);
+    await client.close().catch(() => {});
+  }
+
   async function withClient<T>(
     rec: ConnectorRecord,
     fn: (client: Client, markToolCall: () => void) => Promise<T>,
@@ -738,7 +771,7 @@ export function createConnectorService(deps: ConnectorServiceDeps) {
     } catch (cause) {
       throw await translate(rec, cause, needsAuth, inToolCall ? "tool" : "request", signal);
     } finally {
-      await client.close().catch(() => {});
+      void endSession(client, transport);
     }
   }
 

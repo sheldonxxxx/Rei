@@ -205,6 +205,12 @@ it("persists write-only embedding keys, retains a key for the same URL, and drop
       "setup-embedding",
     );
     expect(restored?.apiKey).toBe("private-key");
+    // The same endpoint written another way keeps its key.
+    for (const same of ["https://embedding.test/v1", "https://embedding.test/"]) {
+      await save({ ...connection, baseUrl: same });
+      await infer();
+      expect(seen.at(-1)).toBe("Bearer private-key");
+    }
     await save({ ...connection, baseUrl: "https://replacement.test" });
     await infer();
     expect(seen.at(-1)).toBeNull();

@@ -95,6 +95,8 @@ export class LinkClient {
   readonly #calls = new Map<string, { abort: AbortController; background: boolean }>();
   readonly #streams = new Map<string, LinkStream>();
   #fileQueue: Promise<void> = Promise.resolve();
+  /** The streams of a link that closes are being ended; what that calls back may not open the next link. */
+  #ending = false;
 
   constructor(options: LinkClientOptions) {
     this.#options = options;
@@ -193,6 +195,7 @@ export class LinkClient {
     const changedOffers = JSON.stringify(offers) !== JSON.stringify(this.#offers);
     this.#target = target;
     this.#offers = offers;
+    if (this.#ending) return;
     if (!target) {
       this.#disconnect();
       this.state = "off";
@@ -212,6 +215,7 @@ export class LinkClient {
   close(): void {
     this.#target = undefined;
     this.#disconnect();
+    this.#target = undefined;
     this.state = "off";
     this.#changed();
   }
@@ -404,7 +408,7 @@ export class LinkClient {
   }
 
   #scheduleRetry(ms: number): void {
-    this.state = "connecting";
+    this.state = this.#target ? "connecting" : "off";
     this.#changed();
     clearTimeout(this.#retry);
     this.#retry = setTimeout(() => {
@@ -436,7 +440,12 @@ export class LinkClient {
     this.#calls.clear();
     const ended = [...this.#streams.values()];
     this.#streams.clear();
-    for (const stream of ended) stream.onClose();
+    this.#ending = true;
+    try {
+      for (const stream of ended) stream.onClose();
+    } finally {
+      this.#ending = false;
+    }
     this.connectedAt = undefined;
   }
 

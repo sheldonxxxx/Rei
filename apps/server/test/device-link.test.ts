@@ -4,8 +4,10 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { compile } from "@earendil-works/pi-schema";
 import { serve } from "@hono/node-server";
+import { nullLogger } from "@rei/logging";
 import {
   DEVICE_LINK_PATH,
+  DEVICE_LINK_PROTOCOL,
   type DeviceOffers,
   DeviceToServerSchema,
   decodeStreamFrame,
@@ -13,18 +15,20 @@ import {
   LINK_CLOSE_REPLACED,
   LINK_CLOSE_REVOKED,
   LIVE_CLOSE_DENIED,
+  NO_OFFERS,
   SESSION_COOKIE,
   ServerToDeviceSchema,
 } from "@rei/protocol";
 import fixtures from "@rei/protocol/fixtures/device-link.json" with { type: "json" };
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { totpCode } from "../src/auth/totp.ts";
-import { type DeviceEvent, LinkCallError } from "../src/devices/links.ts";
+import { type DeviceEvent, DeviceLinks, LinkCallError } from "../src/devices/links.ts";
 import { deviceLinkUpgrade } from "../src/node/device-link.ts";
 import { attachUpgrades } from "../src/node/upgrades.ts";
 import { CONFIGLESS, updateBehavior } from "../src/pi/behavior-settings.ts";
 import { collect } from "../src/storage/file-object-store.ts";
+import { systemClock } from "../src/util/clock.ts";
 import { PASSWORD, startSignedIn, type TestServer } from "./helpers/server.ts";
 
 type Server = TestServer & { totpSecret: string };
@@ -380,6 +384,29 @@ describe("device link", () => {
     expect(await device.closed).toBe(LINK_CLOSE_REVOKED);
     expect(s.host.plane.deviceLinks.online(deviceId)).toBe(false);
     expect(s.host.plane.deviceLinks.hasPending(deviceId)).toBe(false);
+  });
+
+  it("closes a connection that never says hello", () => {
+    vi.useFakeTimers();
+    try {
+      const links = new DeviceLinks({ clock: systemClock, log: nullLogger });
+      const closed: number[] = [];
+      const socket = { sendText: () => {}, sendBinary: () => {}, close: (code: number) => closed.push(code) };
+      links.attach({ id: "silent", label: "Silent" }, socket);
+      links.attach({ id: "box", label: "Box" }, socket).text(
+        JSON.stringify({
+          type: "hello",
+          protocol: DEVICE_LINK_PROTOCOL,
+          client: { kind: "linux", version: "1" },
+          offers: NO_OFFERS,
+        }),
+      );
+      vi.advanceTimersByTime(60_000);
+      expect(closed).toEqual([1008]);
+      expect([links.hasPending("silent"), links.online("box")]).toEqual([false, true]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("refuses upgrades on other paths", async () => {

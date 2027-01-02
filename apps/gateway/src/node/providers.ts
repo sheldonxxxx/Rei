@@ -1,5 +1,5 @@
 import { createHash, createPublicKey, randomBytes, verify as verifySignature } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Credential } from "@earendil-works/pi-ai";
 import {
@@ -18,7 +18,7 @@ import {
 import type { ProviderManager } from "../core/types.ts";
 import { baseUrlRule, type UpstreamRule } from "../core/upstream.ts";
 import { createPiModels } from "./auth.ts";
-import { ensureSecretDir, type FileCredentialStore, getDeviceId } from "./credstore.ts";
+import { ensureSecretDir, type FileCredentialStore, getDeviceId, writeAtomicFileSync } from "./credstore.ts";
 
 interface SavedProvider extends Omit<ProviderConnection, "connected"> {
   connected: boolean;
@@ -173,19 +173,18 @@ export class FileProviderManager implements ProviderManager {
     this.#models = createPiModels(credentials);
     ensureSecretDir(dirname(file));
   }
+  /** Empty only when nothing was saved yet. A file that cannot be read is an error, or the next save would drop its rows. */
   #all(): SavedProvider[] {
-    if (!existsSync(this.#file)) return [];
     try {
-      return JSON.parse(readFileSync(this.#file, "utf8")) as SavedProvider[];
-    } catch {
-      return [];
+      const rows: unknown = JSON.parse(readFileSync(this.#file, "utf8"));
+      if (Array.isArray(rows)) return rows as SavedProvider[];
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     }
+    throw new Error("The saved provider connections (providers.json) cannot be read, so nothing was changed.");
   }
   #write(rows: SavedProvider[]): void {
-    const tmp = `${this.#file}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify(rows, null, 2)}\n`, { mode: 0o600 });
-    chmodSync(tmp, 0o600);
-    renameSync(tmp, this.#file);
+    writeAtomicFileSync(this.#file, `${JSON.stringify(rows, null, 2)}\n`);
   }
   async list(): Promise<ProviderConnection[]> {
     return Promise.all(
@@ -438,8 +437,9 @@ export class FileProviderManager implements ProviderManager {
   }
   remove(id: string): Promise<void> {
     return this.#enqueue(async () => {
+      const rest = this.#all().filter((r) => r.id !== id);
       await this.#credentials.delete(id);
-      this.#write(this.#all().filter((r) => r.id !== id));
+      this.#write(rest);
     });
   }
   decisionEndpoint(id: string): Promise<{ connection: ProviderConnection; key: string } | undefined> {
@@ -602,6 +602,7 @@ export class FileProviderManager implements ProviderManager {
       };
       await this.#enqueue(async () => {
         this.#requireOAuth(flow);
+        const rows = this.#all();
         await this.#credentials.modify(
           "openai",
           async () => {
@@ -610,9 +611,11 @@ export class FileProviderManager implements ProviderManager {
           },
           { signal: flow.controller.signal },
         );
+        // Signing in again keeps what was chosen for the connection: its models, their limits and the audio models.
+        const previous = rows.find((r) => r.id === "openai");
         this.#write([
-          ...this.#all().filter((r) => r.id !== "openai"),
-          { id: "openai", name: "OpenAI", kind: "openai", auth: "oauth", connected: true, models: [] },
+          ...rows.filter((r) => r.id !== "openai"),
+          { id: "openai", name: "OpenAI", kind: "openai", models: [], ...previous, auth: "oauth", connected: true },
         ]);
       });
       if (this.#oauth === flow) {

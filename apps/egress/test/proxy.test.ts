@@ -364,6 +364,8 @@ describe("plain HTTP (absolute-URI)", () => {
     expect(response.status).toBe(200);
     expect(response.body).toBe("hello from upstream: GET /a/b?x=1");
     expect(response.headers["x-upstream"]).toBe("yes");
+    // The mark of the proxy's own answers, which the site tried to set.
+    expect(response.headers["x-egress-decision"]).toBeUndefined();
     expect(response.headers["set-cookie"]).toEqual(["a=1", "b=2"]);
     expect(response.headers["keep-alive"]).toBeUndefined();
     const seen = r.upstream.requests[0]!;

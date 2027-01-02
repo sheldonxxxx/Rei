@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { serve } from "@hono/node-server";
 import { createEgressProxy } from "@rei/forward-proxy";
-import { createLogger, parseLogLevel } from "@rei/logging";
+import { classifyError, createLogger, parseLogLevel } from "@rei/logging";
 import { interfaceCidrs, parseCidrList } from "@rei/network";
 import type { EngineEntry } from "./core/read.ts";
 import { Slots } from "./core/render.ts";
@@ -51,7 +51,9 @@ log.info("reader.engines", {
   slots: config.renderSlots,
 });
 
-const attempts = new SqliteAttempts(path.join(config.data, "reader.db"));
+const attempts = new SqliteAttempts(path.join(config.data, "reader.db"), {
+  onPruneError: (error) => log.warn("reader.prune_failed", classifyError(error)),
+});
 setInterval(() => attempts.prune(), 3_600_000).unref();
 
 const app = createReaderApp({

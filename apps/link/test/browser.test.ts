@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import {
@@ -117,10 +117,15 @@ async function hello(port: number, secret: string, ext: Awaited<ReturnType<typeo
   return ext.next();
 }
 
-async function lendingBrowser() {
+async function lendingBrowser(browserSaveToDownloads = false) {
   const paths = tempPaths();
   const port = await freePort();
-  saveSettings(paths.settings, { ...DEFAULT_SETTINGS, browser: true, blockedOrigins: ["https://bank.example"] });
+  saveSettings(paths.settings, {
+    ...DEFAULT_SETTINGS,
+    browser: true,
+    browserSaveToDownloads,
+    blockedOrigins: ["https://bank.example"],
+  });
   const server = await fakeLinkServer();
   onCleanup(server.close);
   saveCredential(paths.credential, { origin: server.origin, token: TOKEN, deviceId: "dev_box", label: "box" });
@@ -260,6 +265,29 @@ describe("the browser relay", () => {
     });
     await server.next("result");
     expect(existsSync(file)).toBe(false);
+  });
+
+  it("copies a download to the owner's Downloads folder and leaves that folder's permissions alone", async () => {
+    const { paths, port, server } = await lendingBrowser(true);
+    const downloads = join(paths.home, "Downloads");
+    mkdirSync(downloads);
+    chmodSync(downloads, 0o755);
+    const code = String(
+      ((await askControl(paths.control, { op: "browser-pair" })) as unknown as { code: string }).code,
+    );
+    const ext = await extensionSocket(port);
+    const { secret } = await pair(port, code, ext);
+    const dir = (await hello(port, secret as string, ext)).downloadDir as string;
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "report.pdf");
+    writeFileSync(path, "pdf bytes");
+    ext.send({
+      type: "event",
+      event: { type: "download", tabId: "t1", downloadId: 8, state: "complete", name: "report.pdf", size: 9, path },
+    });
+    await server.next("event");
+    expect(readFileSync(join(downloads, "report.pdf"), "utf8")).toBe("pdf bytes");
+    expect(statSync(downloads).mode & 0o777).toBe(0o755);
   });
 
   it("stays closed: a browser that was connected does not make it link again", async () => {

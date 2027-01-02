@@ -129,6 +129,14 @@ const attempt = (over: Partial<AttemptRow> = {}): AttemptRow => ({
 });
 
 describe("SqliteAttempts", () => {
+  it("goes on when old rows cannot be removed, and says so", () => {
+    const failed: unknown[] = [];
+    const store = new SqliteAttempts(":memory:", { onPruneError: (error) => failed.push(error) });
+    store.close();
+    expect(() => store.prune()).not.toThrow();
+    expect(failed).toHaveLength(1);
+  });
+
   it("stores the full URL, reads rows back for a window and prunes old ones", () => {
     let now = 1_000 * DAY;
     const store = new SqliteAttempts(":memory:", { now: () => now, maxAgeMs: 180 * DAY });

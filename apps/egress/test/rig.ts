@@ -40,6 +40,7 @@ export async function startUpstream(): Promise<Upstream> {
       res.writeHead(200, {
         "content-type": "text/plain",
         "x-upstream": "yes",
+        "x-egress-decision": "deny",
         "set-cookie": ["a=1", "b=2"],
         "keep-alive": "timeout=5",
       });

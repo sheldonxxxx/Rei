@@ -617,6 +617,19 @@ describe("RelayConnection", () => {
     expect(t.last().sent[0]).toMatchObject({ type: "hello", extensionId: "abcdefghijklmnop" });
   });
 
+  it("lets go of every tab when the owner unpairs, once", async () => {
+    const server = new FakeRelayServer(47610);
+    server.beginPairing("7K3M9Q2X");
+    const t = setup({ servers: [server] });
+    await t.connection.pair("7K3M-9Q2X");
+    await until(() => t.connection.state.state === "connected", "connected after pairing");
+    expect(t.disconnects()).toBe(0);
+    await t.connection.unpair();
+    expect(t.connection.state).toEqual({ state: "unpaired" });
+    await t.connection.unpair();
+    expect(t.disconnects()).toBe(1);
+  });
+
   it("tries each port in turn, waits with backoff when none answers, and skips a port that says something else", async () => {
     const t = setup({ stored: { [SECRET_KEY]: "abc" } });
     await t.connection.start();

@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Credential } from "@earendil-works/pi-ai";
@@ -8,6 +8,7 @@ import { PROVIDER_HEADER, SYSTEM_ONE_PATH, UPSTREAM_HEADER } from "@rei/protocol
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGatewayApp, createGatewayApps } from "../src/core/proxy.ts";
 import { createRedactor } from "../src/core/redact.ts";
+import { DEFAULT_UPSTREAMS } from "../src/core/upstream.ts";
 import { FileCredentialStore } from "../src/node/credstore.ts";
 import { FileProviderManager } from "../src/node/providers.ts";
 import { FileSecretStore } from "../src/node/secretstore.ts";
@@ -67,6 +68,53 @@ describe("provider route authentication", () => {
     });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ pending: false });
+  });
+});
+
+it("sends nothing to the provider when the caller left while its credential was fetched", async () => {
+  const caller = new AbortController();
+  const upstream = vi.fn(async () => Response.json({}));
+  const app = createGatewayApp({
+    standin: "test-standin",
+    tokens: {
+      accessToken: async () => {
+        caller.abort();
+        return "token";
+      },
+      status: async () => ({ signedIn: true, accessExpiresInS: null }),
+    },
+    fetch: upstream as unknown as typeof fetch,
+    calls: noopCallLog(),
+    models: () => [],
+    version: "test",
+    upstreams: DEFAULT_UPSTREAMS,
+    redactor: createRedactor(),
+    log: nullLogger,
+  });
+  const response = await app.request("/v1/responses", {
+    method: "POST",
+    headers: { authorization: "Bearer test-standin", [UPSTREAM_HEADER]: "https://api.openai.com/v1/responses" },
+    body: JSON.stringify({ model: "m", input: "hi" }),
+    signal: caller.signal,
+  });
+  expect(response.status).toBe(499);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+describe("a provider list that cannot be read", () => {
+  it("stops a save or a removal instead of dropping the other connections", async () => {
+    const custom = { kind: "openai-compatible" as const, baseUrl: "https://models.test/v1", models: ["m"] };
+    await providers.save({ ...custom, id: "one", name: "One", apiKey: "k" });
+    const file = join(dir, "secret", "providers.json");
+    const saved = readFileSync(file, "utf8");
+    for (const damaged of ["", "{}"]) {
+      writeFileSync(file, damaged);
+      await expect(providers.save({ ...custom, id: "two", name: "Two" })).rejects.toThrow("cannot be read");
+      await expect(providers.remove("one")).rejects.toThrow("cannot be read");
+      expect(readFileSync(file, "utf8")).toBe(damaged);
+    }
+    writeFileSync(file, saved);
+    expect(await providers.list()).toMatchObject([{ id: "one", connected: true }]);
   });
 });
 
@@ -611,6 +659,13 @@ describe("gateway provider settings", () => {
       if (url.pathname === "/.well-known/jwks.json") return Response.json({ keys: [jwk] });
       throw new Error(`Unexpected test request: ${url.pathname}`);
     }) as typeof fetch;
+    await providers.save({
+      kind: "openai",
+      name: "Work",
+      apiKey: "sk-test",
+      models: ["gpt-listen"],
+      audioInput: ["gpt-listen"],
+    });
     const start = await providers.startOpenAiOAuth();
     const authorization = new URL(start.authorizationUrl);
     const state = authorization.searchParams.get("state")!;
@@ -640,7 +695,18 @@ describe("gateway provider settings", () => {
         `http://127.0.0.1:1455/auth/callback?code=code&client_id=issued-client&state=${state}`,
       );
       expect(providers.openAiOAuthStatus()).toMatchObject({ pending: false });
-      expect(await providers.list()).toMatchObject([{ id: "openai", auth: "oauth", connected: true }]);
+      // The sign-in replaces the key and keeps the rest of the connection.
+      expect(await providers.list()).toEqual([
+        {
+          id: "openai",
+          kind: "openai",
+          name: "Work",
+          auth: "oauth",
+          connected: true,
+          models: ["gpt-listen"],
+          audioInput: ["gpt-listen"],
+        },
+      ]);
       expect(await credentials.read("openai")).toMatchObject({
         type: "oauth",
         access: "access-secret",
