@@ -11,7 +11,7 @@ const str = (v: unknown): string | undefined => (typeof v === "string" ? v : und
 const safeId = (v: unknown): string | undefined =>
   typeof v === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(v) ? v : undefined;
 
-/** OpenAI Responses usage (input_tokens/output_tokens) or chat-completions style (prompt_tokens/completion_tokens). */
+/** Responses, Messages or transcription usage (input_tokens/output_tokens), or chat-completions style (prompt_tokens/completion_tokens). */
 export function parseUsage(value: unknown): Usage | null {
   if (!isRecord(value)) return null;
   const input = num(value.input_tokens) ?? num(value.prompt_tokens);
@@ -22,14 +22,21 @@ export function parseUsage(value: unknown): Usage | null {
     : isRecord(value.prompt_tokens_details)
       ? value.prompt_tokens_details
       : {};
-  return { inputTokens: input ?? 0, outputTokens: output ?? 0, cachedInputTokens: num(details.cached_tokens) ?? 0 };
+  // The Messages API counts cached input beside `input_tokens`; the others count it within.
+  const cacheRead = num(value.cache_read_input_tokens) ?? 0;
+  const cacheWrite = num(value.cache_creation_input_tokens) ?? 0;
+  return {
+    inputTokens: (input ?? 0) + cacheRead + cacheWrite,
+    outputTokens: output ?? 0,
+    cachedInputTokens: num(details.cached_tokens) ?? cacheRead,
+  };
 }
 
 export interface StreamOutcome {
   usage: Usage | null;
   /** Set when the stream reported a failed response or an error event. */
   error: ErrorInfo | null;
-  /** True once a Responses terminal event, Chat Completions finish, or [DONE] went by. */
+  /** True once the last event of a Responses, Messages or transcription stream, a Chat Completions finish, or [DONE] went by. */
   sawTerminal: boolean;
 }
 
@@ -41,6 +48,8 @@ export class SseMeter {
   readonly outcome: StreamOutcome = { usage: null, error: null, sawTerminal: false };
   #buf = "";
   #decoder = new TextDecoder();
+  /** The Messages API tells its usage in parts: the input when it starts, the output when it ends. */
+  #messageUsage: Record<string, unknown> = {};
 
   feed(chunk: Uint8Array): void {
     this.#buf += this.#decoder.decode(chunk, { stream: true });
@@ -67,7 +76,9 @@ export class SseMeter {
     }
     if (
       !/"(?:choices|error)"\s*:/.test(data) &&
-      !/"type"\s*:\s*"(response\.completed|response\.incomplete|response\.failed|error)"/.test(data)
+      !/"type"\s*:\s*"(response\.completed|response\.incomplete|response\.failed|error|message_start|message_delta|message_stop|transcript\.text\.done)"/.test(
+        data,
+      )
     )
       return;
     let event: unknown;
@@ -99,6 +110,19 @@ export class SseMeter {
           this.outcome.error = { code: "network_error", message: "The upstream stream was interrupted." };
         }
       }
+      return;
+    }
+    if (type === "message_start" || type === "message_delta") {
+      const usage = type === "message_start" && isRecord(event.message) ? event.message.usage : event.usage;
+      if (isRecord(usage)) {
+        this.#messageUsage = { ...this.#messageUsage, ...usage };
+        this.outcome.usage = parseUsage(this.#messageUsage);
+      }
+      return;
+    }
+    if (type === "message_stop" || type === "transcript.text.done") {
+      this.outcome.sawTerminal = true;
+      this.outcome.usage = parseUsage(event.usage) ?? this.outcome.usage;
       return;
     }
     if (type !== "response.completed" && type !== "response.incomplete" && type !== "response.failed") return;

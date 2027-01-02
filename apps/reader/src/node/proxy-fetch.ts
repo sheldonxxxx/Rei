@@ -104,7 +104,8 @@ export function createProxyFetch(proxy: string): FetchViaProxy {
       const handle = (res: http.IncomingMessage, viaProxyRequest: boolean) => {
         const status = res.statusCode ?? 0;
         const headers = headersOf(res.headers);
-        if (viaProxyRequest && (headers["x-egress-decision"] !== undefined || status === 407)) {
+        // Only the proxy's own answers carry this header: it takes it off a site's.
+        if (viaProxyRequest && headers["x-egress-decision"] !== undefined) {
           void readMessage(res).then((message) =>
             fail(new ProxyRefused(message || "The proxy refused the connection.")),
           );
@@ -184,6 +185,8 @@ export function createProxyFetch(proxy: string): FetchViaProxy {
         }
         const secureSocket = tls.connect({
           socket,
+          // Without a server name (an IP address has none) the certificate is checked against this.
+          host: url.hostname.replace(/^\[|\]$/g, ""),
           servername: /^[\d.]+$|:/.test(url.hostname) ? undefined : url.hostname.replace(/^\[|\]$/g, ""),
           ALPNProtocols: ["http/1.1"],
         });

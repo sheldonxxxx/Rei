@@ -8,7 +8,7 @@
 // A machine without a desktop can turn this on and wait: once a desktop and Chrome with the Rei extension are there,
 // pairing works the same as on a Mac.
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, realpathSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { basename, extname, join, sep } from "node:path";
 import type { Duplex } from "node:stream";
@@ -344,7 +344,8 @@ export function browserLender(context: LenderContext, deps: BrowserDeps = {}): L
       const file = await prepareDownload(path, limit);
       if (settings?.browserSaveToDownloads && !isInside(path, downloadsFolder)) {
         try {
-          ensurePrivateDir(downloadsFolder);
+          // The owner's own folder: made when it is missing, and its permissions are left alone.
+          mkdirSync(downloadsFolder, { recursive: true });
           copyFileSync(path, availableDestination(path, downloadsFolder));
         } catch {
           // The extra copy is a convenience; the transfer goes on.

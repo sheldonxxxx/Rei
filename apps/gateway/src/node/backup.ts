@@ -15,6 +15,16 @@ function entry(path: string, bytes: Buffer): GatewayBackupFile {
   };
 }
 
+/** What `read` gives, or undefined when there is no such file yet. Any other failure fails the backup. */
+function ifPresent<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
 export function gatewayBackup(options: {
   dataDir: string;
   secretDir: string;
@@ -25,20 +35,12 @@ export function gatewayBackup(options: {
   return async () => {
     const files: GatewayBackupFile[] = [];
     const add = (path: string, file: string) => {
-      try {
-        if (statSync(file).isFile()) files.push(entry(path, readFileSync(file)));
-      } catch {
-        // missing: the gateway has not made it yet
-      }
+      const bytes = ifPresent(() => (statSync(file).isFile() ? readFileSync(file) : undefined));
+      if (bytes) files.push(entry(path, bytes));
     };
-    let names: string[] = [];
-    try {
-      names = readdirSync(options.secretDir)
-        .filter((name) => name.endsWith(".json"))
-        .sort();
-    } catch {
-      // no secret directory yet
-    }
+    const names = (ifPresent(() => readdirSync(options.secretDir)) ?? [])
+      .filter((name) => name.endsWith(".json"))
+      .sort();
     for (const name of names) add(`secret/${name}`, join(options.secretDir, name));
     add("models.json", options.modelsFile);
     if (options.calls.backupTo) {

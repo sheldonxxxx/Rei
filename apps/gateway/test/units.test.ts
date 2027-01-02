@@ -164,6 +164,35 @@ describe("meter", () => {
       sawTerminal: true,
     });
   });
+  it("knows the end and the usage of a Messages stream and of a streamed transcription", () => {
+    const read = (...events: object[]) => {
+      const m = new SseMeter();
+      for (const event of events) m.feed(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+      m.end();
+      return m.outcome;
+    };
+    const start = {
+      type: "message_start",
+      message: { usage: { input_tokens: 20, cache_read_input_tokens: 100, output_tokens: 1 } },
+    };
+    const usage = { inputTokens: 120, outputTokens: 30, cachedInputTokens: 100 };
+    expect(read(start, { type: "message_delta", usage: { output_tokens: 30 } }, { type: "message_stop" })).toEqual({
+      usage,
+      error: null,
+      sawTerminal: true,
+    });
+    expect(read(start)).toMatchObject({ sawTerminal: false });
+    expect(
+      read(
+        { type: "transcript.text.delta", delta: "Hi" },
+        { type: "transcript.text.done", text: "Hi", usage: { type: "tokens", input_tokens: 14, output_tokens: 2 } },
+      ),
+    ).toEqual({
+      usage: { inputTokens: 14, outputTokens: 2, cachedInputTokens: 0 },
+      error: null,
+      sawTerminal: true,
+    });
+  });
   it("does not mistake an error field on a nonterminal event for the end of the response", () => {
     const meter = new SseMeter();
     meter.feed(new TextEncoder().encode('data: {"type":"response.created","response":{"error":null}}\n\n'));

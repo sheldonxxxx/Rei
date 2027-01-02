@@ -15,6 +15,15 @@ export function embeddingTarget(raw: string): string {
     throw new Error("Embedding upstream must be an origin, optionally ending in /v1");
   return u.origin;
 }
+/** Whether two saved addresses name one endpoint: "https://host", "https://host/" and "https://host/v1" do. */
+export function sameEmbeddingTarget(a: string, b: string): boolean {
+  if (a === b) return true;
+  try {
+    return embeddingTarget(a) === embeddingTarget(b);
+  } catch {
+    return false;
+  }
+}
 const failure = (status: number) =>
   Response.json({ error: { message: "Embedding provider request failed", status } }, { status });
 /** Why an upstream call failed, for the gateway log: never the key, the request text or the response body. */

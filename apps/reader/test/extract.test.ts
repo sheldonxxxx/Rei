@@ -86,6 +86,13 @@ describe("the Markdown serializer", () => {
 });
 
 describe("extraction fallbacks and types", () => {
+  it("gives the words of a page that is nested too deep to walk", () => {
+    const [open, close] = ["<div>".repeat(20_000), "</div>".repeat(20_000)];
+    const body = `<script>no()</script>${open}Still <b>here</b>${close}<p>And after.</p>`;
+    const page = extractHtml(`<html><head><title>Deep</title></head><body>${body}</body></html>`, "https://x.example/");
+    expect(page).toMatchObject({ title: "Deep", text: "Still here And after." });
+  });
+
   it("falls back to the body text when Readability finds no article", () => {
     const page = extractHtml(
       "<html><head><title>Tiny</title></head><body><p>Just a line.</p><ul><li>one</li><li>two</li></ul></body></html>",

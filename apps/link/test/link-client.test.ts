@@ -149,6 +149,36 @@ describe("link client", () => {
     expect(server.sockets.length).toBe(count);
   });
 
+  it("opens no extra connection when a stream that ends with the link offers again", async () => {
+    let close: number | undefined;
+    const server = await fakeLinkServer({ accept: () => close });
+    onCleanup(server.close);
+    const link = client({ replacedDelayMs: 200 });
+    const target = (token: string) => ({ origin: server.origin, token });
+    link.set(target("tok_1234567890abcdefghij"), offers(1));
+    const lend = () =>
+      link.openStream("a".repeat(32), { onData: () => {}, onClose: () => link.set(target(current), offers(2)) });
+    let current = "tok_1234567890abcdefghij";
+    await until(() => link.state === "lending");
+    lend();
+    // A new sign-in: one new connection, and it carries the new offers.
+    current = "tok_abcdefghij1234567890";
+    link.set(target(current), offers(1));
+    await until(() => link.state === "lending" && server.sockets.length > 1);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(server.requests.map((r) => r.headers.authorization)).toEqual([
+      "Bearer tok_1234567890abcdefghij",
+      `Bearer ${current}`,
+    ]);
+    // Replaced by another copy: it waits before it takes the link back.
+    lend();
+    close = 4409;
+    server.sockets[1]?.close(4409, "replaced");
+    await until(() => link.problem?.includes("Another copy") === true);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(server.sockets).toHaveLength(2);
+  });
+
   it("sends a file after its event, checked by size and hash", async () => {
     const { writeFileSync, mkdtempSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");

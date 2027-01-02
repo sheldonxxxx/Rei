@@ -47,7 +47,7 @@ import {
   parseDecisionRequest,
   readDecisionResponse,
 } from "./decisions.ts";
-import { embeddingHandler, embeddingTarget } from "./embedding.ts";
+import { embeddingHandler, embeddingTarget, sameEmbeddingTarget } from "./embedding.ts";
 import { geminiImages } from "./gemini-images.ts";
 import { errorResponse, HttpError, jsonResponse, readBodyLimited, readJsonObject, readTextLimited } from "./http.ts";
 import {
@@ -585,6 +585,8 @@ export function createGatewayApps(deps: GatewayDeps): {
     }
     if (!target) return fail(400, "missing_upstream", "No upstream is configured for this provider.");
     redactor.add(bearer);
+    // Getting the credential can take a while (a token refresh). A listener added now would not hear an earlier abort.
+    if (req.signal.aborted) return fail(499, "client_aborted", "The client closed the request.");
 
     const onClientAbort = () => abort("client");
     req.signal.addEventListener("abort", onClientAbort, { once: true });
@@ -1916,7 +1918,8 @@ export function createGatewayApps(deps: GatewayDeps): {
     };
     await deps.secrets.modify<import("@rei/protocol").SaveEmbeddingSetupSettings>("setup-embedding", (current) => ({
       ...input,
-      apiKey: input.apiKey || (current?.baseUrl === input.baseUrl ? current.apiKey : undefined),
+      apiKey:
+        input.apiKey || (current && sameEmbeddingTarget(current.baseUrl, input.baseUrl) ? current.apiKey : undefined),
     }));
     const { apiKey: _key, ...settings } = input;
     return c.json(settings);

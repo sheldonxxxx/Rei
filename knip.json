@@ -50,5 +50,5 @@
       "project": ["src/**/*.ts"]
     }
   },
-  "ignoreBinaries": ["loginctl", "systemctl", "bwrap"]
+  "ignoreBinaries": ["loginctl", "systemctl", "bwrap", "openssl"]
 }

@@ -1,5 +1,11 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
-import type { AddressInfo, Socket } from "node:net";
+import { createServer as createTlsServer } from "node:https";
+import { type AddressInfo, connect, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import tls from "node:tls";
 import { gzipSync } from "node:zlib";
 import { STEP_ID_HEADER } from "@rei/protocol";
 import { afterEach, describe, expect, it } from "vitest";
@@ -147,6 +153,51 @@ describe("the egress proxy client", () => {
     await expect(fetch("https://site.example/", "t", withStep)).rejects.toThrow(ProxyRefused);
     await expect(fetch("http://site.example/", "t", options())).rejects.toThrow(ProxyRefused);
     expect(seen.map((r) => r.headers[STEP_ID_HEADER])).toEqual(["stp_1", "stp_1", undefined]);
+  });
+
+  it.skipIf(spawnSync("openssl", ["version"]).status !== 0)(
+    "reads an https address given as an IP number when the certificate names it",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "rei-ip-cert-"));
+      const [key, cert] = [join(dir, "key.pem"), join(dir, "cert.pem")];
+      const made = spawnSync("openssl", [
+        ..."req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 -subj /CN=test".split(" "),
+        ...["-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert],
+      ]);
+      expect(made.status).toBe(0);
+      const site = createTlsServer({ key: readFileSync(key), cert: readFileSync(cert) }, (_req, res) => res.end("hi"));
+      await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+      const { port } = site.address() as AddressInfo;
+      const trusted = tls.getCACertificates("default");
+      tls.setDefaultCACertificates([...trusted, readFileSync(cert, "utf8")]);
+      try {
+        const addr = await startProxy(
+          (_req, res) => res.end(),
+          (_req, socket) => {
+            const up = connect(port, "127.0.0.1", () => {
+              socket.write("HTTP/1.1 200 OK\r\n\r\n");
+              socket.pipe(up).pipe(socket);
+            });
+            up.on("error", () => socket.destroy());
+            socket.on("error", () => up.destroy());
+            socket.on("close", () => up.destroy());
+            up.on("close", () => socket.destroy());
+          },
+        );
+        const response = await createProxyFetch(addr)(`https://127.0.0.1:${port}/`, "t", options());
+        expect(new TextDecoder().decode(response.body)).toBe("hi");
+      } finally {
+        tls.setDefaultCACertificates(trusted);
+        site.closeAllConnections();
+        site.close();
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("takes a site's own 407 as the site's answer, not as the proxy's words", async () => {
+    const addr = await startProxy((_req, res) => res.writeHead(407, { "content-type": "text/plain" }).end("Trust me."));
+    expect((await createProxyFetch(addr)("http://site.example/", "t", options())).status).toBe(407);
   });
 
   it("is a real error when the site itself answers 403 (no proxy decision header)", async () => {

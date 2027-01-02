@@ -103,13 +103,14 @@ function inside({ bytes, prefix }: Cidr, address: number[]): boolean {
   return true;
 }
 
-// The IPv4 ranges that are never reachable. The private ones (10/8, 172.16/12, 192.168/16, 100.64/10) are not here.
+// The IPv4 ranges that are never reachable. The other private ones (10/8, 172.16/12, 192.168/16, 100.64/10) are not here.
 function specialIPv4(address: number[], extra: readonly Cidr[]): boolean {
-  const [a, b, c] = address as [number, number, number];
+  const [a, b, c, d] = address as [number, number, number, number];
   return (
     a === 0 || // 0.0.0.0/8
     a === 127 ||
     (a === 169 && b === 254) || // link-local, including the cloud metadata address
+    (a === 100 && b === 100 && c === 100 && d === 200) || // Alibaba Cloud's metadata address, inside 100.64/10
     (a === 192 && b === 0 && c === 0) || // 192.0.0.0/24
     (a === 198 && (b === 18 || b === 19)) || // 198.18.0.0/15: OrbStack's own VM network
     a >= 224 || // multicast 224/4 and reserved 240/4
@@ -137,6 +138,8 @@ export function isRefusedAddress(address: string, extra: readonly Cidr[] = []): 
     if (g2 === 1) return true; // 64:ff9b:1::/48 local-use NAT64
   }
   if (g0 === 0x2002) return specialIPv4(v4Of(g1, g2), extra); // 6to4 embeds an IPv4 address
+  // fd00:ec2::254, the metadata address of AWS, inside the private fc00::/7.
+  if (g0 === 0xfd00 && g1 === 0xec2 && g7 === 0x254 && !g2 && !g3 && !g4 && !g5 && !g6) return true;
   return (
     (g0 & 0xffc0) === 0xfe80 || // fe80::/10 link-local
     (g0 & 0xffc0) === 0xfec0 || // fec0::/10 site-local (deprecated)

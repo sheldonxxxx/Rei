@@ -119,8 +119,10 @@ interface Reply {
 }
 type Admission = { reply: Reply } | { socket: net.Socket; budget?: Budget };
 
+/** Marks an answer as the proxy's own. */
+const DECISION_HEADER = "x-egress-decision";
 const replyHeaders = (reply: Reply): Record<string, string> => ({
-  ...(reply.decision ? { "X-Egress-Decision": reply.decision } : {}),
+  ...(reply.decision ? { [DECISION_HEADER]: reply.decision } : {}),
   ...reply.headers,
   "Content-Type": "text/plain; charset=utf-8",
   "Content-Length": String(Buffer.byteLength(reply.message)),
@@ -264,6 +266,7 @@ export function createEgressProxy(options: EgressOptions): http.Server {
           status: 407,
           message: "Proxy authentication required.",
           event: "egress.deny",
+          decision: "deny",
           reason: "no_token",
           headers: { "Proxy-Authenticate": 'Basic realm="rei"' },
         },
@@ -506,7 +509,8 @@ export function createEgressProxy(options: EgressOptions): http.Server {
         .split(",")
         .map((s) => s.trim());
       for (const [name, value] of Object.entries(upstreamRes.headers)) {
-        if (!HOP_BY_HOP.includes(name) && !hop.includes(name)) out[name] = value;
+        // A site cannot answer in the proxy's name.
+        if (!HOP_BY_HOP.includes(name) && !hop.includes(name) && name !== DECISION_HEADER) out[name] = value;
       }
       out.connection = "close";
       const rawStatus = upstreamRes.statusCode;
