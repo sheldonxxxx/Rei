@@ -173,8 +173,8 @@ struct BrowserView: View {
             }
           }
         }
-        picture
         controls
+        picture
       }
       .padding(12)
     }
