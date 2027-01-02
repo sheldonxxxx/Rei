@@ -113,7 +113,7 @@ struct FloatingChat: View {
     return Button {
       minimized = false
     } label: {
-      ChatAvatar(avatar: agent?.avatar ?? "", size: 44)
+      AgentAvatar(value: agent?.avatar, size: 44)
         .frame(width: 56, height: 56)
         .background(Ink.card, in: Circle())
         .overlay {
@@ -204,7 +204,7 @@ struct FloatingChat: View {
 
   private var header: some View {
     HStack(spacing: 8) {
-      ChatAvatar(avatar: agent?.avatar ?? "", size: 34)
+      AgentAvatar(value: agent?.avatar, size: 34)
       VStack(alignment: .leading, spacing: 1) {
         Text(name).font(.callout.weight(.semibold)).lineLimit(1)
         Text(status.label).font(.caption).lineLimit(1)
