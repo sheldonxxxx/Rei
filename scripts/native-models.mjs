@@ -203,8 +203,7 @@ ${blocks.join("\n\n")}
 `;
 }
 
-const isMain = import.meta.url === `file://${process.argv[1]}`;
-if (isMain) {
+if (import.meta.main) {
   const { PROTOCOL_VERSION, MIN_SERVER_PROTOCOL } = await import("../packages/protocol/src/contract/version.ts");
   const openapi = JSON.parse(readFileSync(OPENAPI, "utf8"));
   const protocol = { version: PROTOCOL_VERSION, minServer: MIN_SERVER_PROTOCOL };

@@ -11,7 +11,7 @@
     "apps/*"
   ],
   "scripts": {
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tests/e2e",
     "test": "vitest run",
     "build": "npm run build -w @rei/web && npm run build -w @rei/browser-extension",
     "package:cli": "node scripts/cli-package.mjs",
@@ -28,7 +28,7 @@
     "contract:freeze": "node scripts/freeze-server.mjs",
     "models": "node scripts/native-models.mjs",
     "models:check": "node scripts/native-models.mjs --check",
-    "check:architecture": "depcruise --config .dependency-cruiser.cjs apps/*/src packages/protocol/src packages/logging/src packages/network/src packages/forward-proxy/src",
+    "check:architecture": "depcruise --config .dependency-cruiser.cjs apps/*/src packages/protocol/src packages/logging/src packages/network/src packages/forward-proxy/src packages/device-pairing/src",
     "check:dependencies": "knip --dependencies",
     "check:secrets": "secretlint \"**/*\"",
     "check:ui": "node scripts/check-ui.mjs",

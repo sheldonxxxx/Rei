@@ -26,7 +26,7 @@ ChatGPT data exports are supported today, through the CLI. The server side takes
 
 Without a token the command signs in with your password (and authenticator code, when two-factor sign-in is on) as a new device named `rei import`, and signs that device out when it ends. A token you pass is left signed in.
 
-The command reads one `conversations-NNN.json` file at a time and sends one chat at a time, printing a line for each. It ends with a summary: chats imported, already there, failed and empty, and the files it could not carry. It exits with `1` when a chat failed. Run it again to retry: chats imported before are skipped.
+The command reads one `conversations-NNN.json` file at a time and sends one chat at a time, printing a line for each. It ends with a summary: chats imported, already there, failed and empty, and the files it could not carry. A chat whose file fails to upload counts as failed and is left out, so it is never half there; to bring a chat in without a file that will not upload, take the file out of the export folder. The command exits with `1` when a chat failed or a `conversations` file could not be read. Run it again to retry: chats imported before are skipped.
 
 The CLI talks to Rei over HTTP, so the export can sit on a different machine from Rei. A reverse proxy in front of Rei must accept request bodies as large as the biggest chat (a few MB for a long one) and the biggest file (1 GiB), and give an upload long enough to arrive: see [installation.md](installation.md#with-your-own-reverse-proxy). The CLI streams each file from disk, so it does not hold a file in memory either.
 

@@ -201,11 +201,11 @@ Prerequisites for the real part, which is skipped without `REI_EVAL_URL`:
 - optional: `REI_CODEMODE_INLINE_BUDGET=<n>` on the control service to change the budget (the default is 0).
 
 ```sh
-# the full off/on run
+# a run of every scenario (with Code mode on, which is permanent now)
 REI_EVAL_URL=http://127.0.0.1:8787 REI_EVAL_LABEL=inline-1500   REI_EVAL_OUT=apps/server/eval/codemode/runs/inline-1500.json   npx vitest run --project server apps/server/eval/codemode -t "real model" --silent=false
 
 # a budget run: restart control with REI_CODEMODE_INLINE_BUDGET=0 (or 3000), then
-REI_EVAL_URL=http://127.0.0.1:8787 REI_EVAL_ARMS=on REI_EVAL_LABEL=inline-0   REI_EVAL_OUT=apps/server/eval/codemode/runs/inline-0.json   npx vitest run --project server apps/server/eval/codemode -t "real model" --silent=false
+REI_EVAL_URL=http://127.0.0.1:8787 REI_EVAL_LABEL=inline-0   REI_EVAL_OUT=apps/server/eval/codemode/runs/inline-0.json   npx vitest run --project server apps/server/eval/codemode -t "real model" --silent=false
 
 # the tables above
 node apps/server/eval/codemode/report.ts apps/server/eval/codemode/runs/inline-*.json

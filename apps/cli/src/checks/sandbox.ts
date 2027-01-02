@@ -6,12 +6,12 @@ import { ps } from "../ctx.ts";
 import type { CheckResult } from "../format.ts";
 import { fail, firstLine, ok, skip } from "../format.ts";
 
-async function smoke(ctx: Ctx, script: string, needs: string[]): Promise<CheckResult> {
+async function smoke(ctx: Ctx, script: string, needs: string[], args: string[] = []): Promise<CheckResult> {
   const rows = await ps(ctx).catch(() => []);
   if (!needs.every((s) => rows.some((r) => r.service === s && r.state === "running")))
     return skip(`${needs.join(", ")} not all running`);
   // ctx.runner hands the script REI_ENV_DIR, REI_PROJECT and REI_NET, so it checks the same stack.
-  const r = await ctx.runner.run(join(ctx.containersDir, script), [], { timeoutMs: 240_000 });
+  const r = await ctx.runner.run(join(ctx.containersDir, script), args, { timeoutMs: 240_000 });
   const lines = r.stdout.split(/\r?\n/);
   const passed = lines.filter((l) => l.startsWith("PASS")).length;
   const failed = lines.filter((l) => l.startsWith("FAIL")).map((l) => l.replace(/^FAIL\s+/, "").trim());
@@ -33,6 +33,9 @@ async function smoke(ctx: Ctx, script: string, needs: string[]): Promise<CheckRe
 }
 
 export const sandbox = (ctx: Ctx): Promise<CheckResult> => smoke(ctx, "smoke-exec.sh", ["control", "exec", "egress"]);
-/** The agent computer's browser, by containers/smoke-browser.sh; a stack without the browser service is skipped. */
+/**
+ * The agent computer's browser, by containers/smoke-browser.sh; a stack without the browser service is skipped. With a
+ * long BROWSER_IDLE_STOP_S the script leaves out the check that waits for it, which would outlast the time limit here.
+ */
 export const browserSmoke = (ctx: Ctx): Promise<CheckResult> =>
-  smoke(ctx, "smoke-browser.sh", ["control", "browser", "egress"]);
+  smoke(ctx, "smoke-browser.sh", ["control", "browser", "egress"], ["--max-idle-wait", "120"]);

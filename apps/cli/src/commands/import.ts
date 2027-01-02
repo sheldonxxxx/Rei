@@ -264,11 +264,15 @@ interface Tally {
   empty: number;
   missingFiles: number;
   largeFiles: number;
-  uploadFailed: number;
   turns: number;
+  /** Files of chats that could not be read. */
+  unread: number;
 }
 
-/** Uploads a chat's files and answers the transcript Rei takes: uploaded files by id, the others named with why. */
+/**
+ * Uploads a chat's files and answers the transcript Rei takes: uploaded files by id, the others named with why. Throws
+ * when an upload fails: a chat made without its file would count as there, and the next run would pass it over.
+ */
 async function withFiles(
   ctx: Ctx,
   api: Api | undefined,
@@ -296,7 +300,7 @@ async function withFiles(
         // A file-backed Blob, streamed from disk as the request is sent: a large file is never held whole.
         const blob = await ctx.host.openFile(join(dir, file.file), file.mediaType);
         try {
-          if (!blob) throw new ApiError(0, "unreadable", "unreadable");
+          if (!blob) throw new ApiError(0, "unreadable", "The file in the export could not be read.");
           const up = await api.call<{ attachment: Attachment }>(
             "POST",
             "/api/imports/files",
@@ -305,8 +309,8 @@ async function withFiles(
           attachments.push({ ...named, attachmentId: up.attachment.id });
         } catch (error) {
           if (error instanceof ApiError && error.code === "unreachable") throw error;
-          tally.uploadFailed++;
-          attachments.push({ ...named, unavailable: "Could not be uploaded" });
+          const why = error instanceof Error ? error.message : String(error);
+          throw new Error(`"${file.name}" could not be uploaded: ${why}`);
         }
       }
     }
@@ -338,8 +342,8 @@ export async function importCommand(ctx: Ctx, args: string[]): Promise<number> {
     empty: 0,
     missingFiles: 0,
     largeFiles: 0,
-    uploadFailed: 0,
     turns: 0,
+    unread: 0,
   };
   try {
     if (api) {
@@ -365,10 +369,17 @@ export async function importCommand(ctx: Ctx, args: string[]): Promise<number> {
       if (done) break;
       // One file at a time (each is tens of MB), so the whole export is never in memory at once.
       let chats: unknown[];
+      const text = ctx.host.readText(join(o.dir, chatFile));
+      if (text === undefined) {
+        tally.unread++;
+        ctx.out.line(`${chatFile} could not be read, or is too large to read at once; its chats were not imported.`);
+        continue;
+      }
       try {
-        const parsedFile = JSON.parse(ctx.host.readText(join(o.dir, chatFile)) ?? "[]") as unknown;
+        const parsedFile = JSON.parse(text) as unknown;
         chats = Array.isArray(parsedFile) ? parsedFile : [];
       } catch {
+        tally.unread++;
         ctx.out.line(`${chatFile} is not valid JSON; skipped.`);
         continue;
       }
@@ -404,21 +415,23 @@ export async function importCommand(ctx: Ctx, args: string[]): Promise<number> {
           tally.empty++;
           continue;
         }
-        const ready = await withFiles(ctx, api, o.dir, transcript, tally);
-        tally.turns += ready.turns.length;
-        const label = `"${ready.title}" (${ready.turns.length} turns)`;
-        if (!api) {
-          tally.imported++;
-          ctx.out.line(`  would import ${label}`);
-          continue;
-        }
+        const label = `"${transcript.title}" (${transcript.turns.length} turns)`;
         try {
+          const ready = await withFiles(ctx, api, o.dir, transcript, tally);
+          if (!api) {
+            tally.imported++;
+            tally.turns += ready.turns.length;
+            ctx.out.line(`  would import ${label}`);
+            continue;
+          }
           const res = await api.call<ImportSessionResponse>("POST", "/api/imports/sessions", {
             agentId: o.agent,
             transcript: ready,
           });
-          if (res.created) tally.imported++;
-          else tally.present++;
+          if (res.created) {
+            tally.imported++;
+            tally.turns += ready.turns.length;
+          } else tally.present++;
           ctx.out.line(`  ${res.created ? "imported" : "already there"} ${label}`);
         } catch (error) {
           if (error instanceof ApiError && error.code === "unreachable") throw error;
@@ -431,10 +444,9 @@ export async function importCommand(ctx: Ctx, args: string[]): Promise<number> {
     ctx.out.line(
       `${o.dryRun ? "Would import" : "Imported"} ${tally.imported} chat(s) (${tally.turns} turns). Already there: ${tally.present}. Failed: ${tally.failed}. Empty, skipped: ${tally.empty}.`,
     );
-    ctx.out.line(
-      `Files not carried: ${tally.missingFiles} not in the export, ${tally.largeFiles} over 1 GiB${o.dryRun ? "" : `, ${tally.uploadFailed} failed to upload`}.`,
-    );
-    return tally.failed > 0 ? 1 : 0;
+    ctx.out.line(`Files not carried: ${tally.missingFiles} not in the export, ${tally.largeFiles} over 1 GiB.`);
+    if (tally.unread > 0) ctx.out.line(`Files of chats that could not be read: ${tally.unread}.`);
+    return tally.failed + tally.unread > 0 ? 1 : 0;
   } catch (error) {
     ctx.out.line(error instanceof Error ? error.message : String(error));
     return 1;

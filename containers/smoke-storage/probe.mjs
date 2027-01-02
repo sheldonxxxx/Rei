@@ -4,7 +4,8 @@
 //   SMOKE_MODE=refused  one S3 call with the key given (after rotate or revoke): the status
 //   SMOKE_MODE=rei      Rei's own Garage key (GARAGE_DEFAULT_ACCESS_KEY/SECRET_KEY) against the caller's bucket
 //   SMOKE_MODE=net      TCP reach of SMOKE_TARGETS="name=host:port,..."
-//   SMOKE_MODE=connect  HTTP CONNECT through a proxy (SMOKE_PROXY=host:port) to SMOKE_TARGETS: the proxy's status line
+//   SMOKE_MODE=connect  HTTP CONNECT through a proxy (SMOKE_PROXY=host:port, SMOKE_PROXY_TOKEN) to SMOKE_TARGETS: the
+//                       proxy's status, with ":own-networks" when it says the address is one of the stack's own
 //   SMOKE_MODE=read     POST /read on the gateway's shared listener for SMOKE_URL (token in SMOKE_TOKEN)
 import { createHash, createHmac } from "node:crypto";
 import net from "node:net";
@@ -73,7 +74,7 @@ function tcp(host, port) {
   });
 }
 
-function connectVia(proxy, target) {
+function connectVia(proxy, target, token) {
   const [ph, pp] = proxy.split(":");
   return new Promise((resolve) => {
     const s = net.connect({ host: ph, port: Number(pp), timeout: 5000 });
@@ -82,14 +83,20 @@ function connectVia(proxy, target) {
       s.destroy();
       resolve(v);
     };
-    s.once("connect", () => s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n\r\n`));
+    const answer = () => {
+      const status = data.split("\r\n")[0].split(" ")[1] ?? "blocked";
+      return /own networks/.test(data) ? `${status}:own-networks` : status;
+    };
+    const auth = token ? `Proxy-Authorization: Basic ${Buffer.from(`run:${token}`).toString("base64")}\r\n` : "";
+    s.once("connect", () => s.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n${auth}\r\n`));
     s.on("data", (d) => {
       data += d;
-      if (data.includes("\r\n")) done(data.split("\r\n")[0].split(" ")[1] ?? "blocked");
+      // A tunnel stays open; a refusal is read to its end, for the reason in it.
+      if (/^HTTP\/1\.1 200 /.test(data)) done("200");
     });
-    s.once("timeout", () => done("blocked"));
-    s.once("error", () => done("blocked"));
-    s.once("close", () => done(data ? (data.split("\r\n")[0].split(" ")[1] ?? "blocked") : "blocked"));
+    s.once("timeout", () => done(answer()));
+    s.once("error", () => done(answer()));
+    s.once("close", () => done(answer()));
   });
 }
 
@@ -126,7 +133,7 @@ if (mode === "access") {
 } else if (mode === "connect") {
   for (const entry of (process.env.SMOKE_TARGETS ?? "").split(",").filter(Boolean)) {
     const [name, addr] = entry.split("=");
-    say(name, await connectVia(process.env.SMOKE_PROXY ?? "", addr));
+    say(name, await connectVia(process.env.SMOKE_PROXY ?? "", addr, process.env.SMOKE_PROXY_TOKEN ?? ""));
   }
 } else if (mode === "read") {
   try {

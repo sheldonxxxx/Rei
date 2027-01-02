@@ -20,9 +20,22 @@ in_service() {
   if [[ $1 == gateway || $1 == reader || $1 == garage || $1 == qdrant ]]; then "${shared[@]}" exec -T "$1" sh -c "$2" 2>/dev/null
   else "${compose[@]}" exec -T "$1" sh -c "$2" 2>/dev/null; fi
 }
-# Whether a container can open a TCP connection at all: two seconds, then no. (nc is in these images; /dev/tcp is not.)
+# Whether a container can open a TCP connection: two seconds, then no. The Alpine images have nc and the Debian ones
+# bash's /dev/tcp; with neither there is no answer, which passes no check.
 reach() {
-  in_service "$1" "nc -z -w 2 $2 $3 && echo yes || echo no"
+  in_service "$1" "if command -v nc >/dev/null; then nc -z -w 2 $2 $3; elif command -v bash >/dev/null; then timeout 2 bash -c 'exec 3<>/dev/tcp/$2/$3'; else exit; fi && echo yes || echo no"
+}
+# A port that container reaches when all is well: without this a broken probe would pass as isolation. (The browser's own
+# port is not used, because a connection to it starts Chromium.)
+known_good() {
+  case $1 in
+    gateway) echo 127.0.0.1 8780 ;;
+    reader) echo 127.0.0.1 8790 ;;
+    egress) echo 127.0.0.1 3128 ;;
+    exec) echo 127.0.0.1 2222 ;;
+    browser) echo "$net.232.3" 3129 ;;
+    edge) echo control 8787 ;;
+  esac
 }
 
 running=$("${shared[@]}" ps --status running --services 2>/dev/null | grep -cE '^(garage|qdrant)$')
@@ -42,6 +55,8 @@ done
 # (Callers on rei-storage-shared reach Garage's S3 port and Qdrant with their own token: containers/smoke-storage/run.sh checks that.)
 for svc in gateway reader egress exec browser edge; do
   if [[ -n $("${compose[@]}" ps -q "$svc" 2>/dev/null)$("${shared[@]}" ps -q "$svc" 2>/dev/null) ]]; then
+    # shellcheck disable=SC2046 # host and port are two words
+    report "the probe works from $svc" "$([[ $(reach "$svc" $(known_good "$svc")) == yes ]] && echo ok)"
     report "$svc cannot reach rei-garage:3900" "$([[ $(reach "$svc" rei-garage 3900) == no ]] && echo ok)"
     report "$svc cannot reach rei-qdrant:6333" "$([[ $(reach "$svc" rei-qdrant 6333) == no ]] && echo ok)"
   fi

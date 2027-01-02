@@ -1,3 +1,11 @@
+const { existsSync, readdirSync } = require("node:fs");
+const { join } = require("node:path");
+
+/** Every app written in TypeScript: none may reach into another. */
+const apps = readdirSync(join(__dirname, "apps")).filter((app) =>
+  existsSync(join(__dirname, "apps", app, "package.json")),
+);
+
 /** Runtime boundaries are enforced independently of TypeScript's type safety. */
 module.exports = {
   forbidden: [
@@ -28,13 +36,19 @@ module.exports = {
       from: { path: "^packages/protocol/src/" },
       to: { path: "^apps/" },
     },
-    ...["server", "gateway", "web", "egress", "exec-shim", "cli", "browser-extension"].map((app) => ({
+    {
+      name: "packages-do-not-import-apps",
+      severity: "error",
+      from: { path: "^packages/[^/]+/src/" },
+      to: { path: "^apps/" },
+    },
+    ...apps.map((app) => ({
       name: `${app}-workspace-boundary`,
       severity: "error",
       from: { path: `^apps/${app}/src/` },
       to: {
         path: "^apps/",
-        pathNot: app === "cli" ? "^apps/cli/" : `^apps/${app}/`,
+        pathNot: `^apps/${app}/`,
       },
     })),
     {

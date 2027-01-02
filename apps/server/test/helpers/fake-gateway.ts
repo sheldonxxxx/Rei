@@ -135,7 +135,11 @@ export async function startFakeGateway(options: FakeGatewayOptions) {
         status: "in_progress",
         output: [],
       };
-      if (b.kind === "stall_first") return; // headers flushed below by the first write we never make
+      if (b.kind === "stall_first") {
+        // Without this Node holds the headers back until a first write.
+        res.flushHeaders();
+        return;
+      }
       sse(res, "response.created", { type: "response.created", response: base });
       sse(res, "response.output_item.added", {
         type: "response.output_item.added",

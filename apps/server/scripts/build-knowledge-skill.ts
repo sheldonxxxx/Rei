@@ -21,4 +21,4 @@ export function render(): string {
   ].join("\n");
 }
 
-if (process.argv[1] && new URL(import.meta.url).pathname === process.argv[1]) writeFileSync(OUT, render());
+if (import.meta.main) writeFileSync(OUT, render());

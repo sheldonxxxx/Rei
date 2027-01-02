@@ -19,7 +19,11 @@ export function regrade(file: RunFile): RunFile {
   const runs = file.runs.map((r) => {
     const scenario = SCENARIOS.find((s) => s.id === r.scenario);
     if (!scenario || (!r.approvalCards && scenario.kind === "approval")) return r;
-    const failures = scenario.check({ answer: r.answer, approvals: r.approvalCards ?? [] });
+    // That the run itself failed is not in its answer, so what was recorded stands.
+    const failures = [
+      ...scenario.check({ answer: r.answer, approvals: r.approvalCards ?? [] }),
+      ...r.failures.filter((f) => f.startsWith("run failed:")),
+    ];
     return { ...r, failures, success: failures.length === 0 };
   });
   return { ...file, runs };
@@ -59,8 +63,11 @@ export function totals(runs: RunMetrics[]): Totals {
 
 const kindOf = (id: string) => SCENARIOS.find((s) => s.id === id)?.kind;
 
-/** The ticket's rule, on one run file. */
-export function decide(runs: RunMetrics[]): { verdict: "on" | "off"; reasons: string[] } {
+/** The ticket's rule, on one run file. It compares two arms, so a file with one (all the live harness records now) has none. */
+export function decide(runs: RunMetrics[]): { verdict: "on" | "off" | "no comparison"; reasons: string[] } {
+  const without = (["off", "on"] as const).filter((arm) => !runs.some((r) => r.arm === arm));
+  if (without.length > 0)
+    return { verdict: "no comparison", reasons: [`no runs with Code mode ${without.join(" or ")} in this file`] };
   const multi = (arm: "off" | "on") => runs.filter((r) => r.arm === arm && kindOf(r.scenario) === "multi");
   const off = totals(multi("off"));
   const on = totals(multi("on"));

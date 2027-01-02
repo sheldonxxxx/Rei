@@ -369,9 +369,9 @@ console.log(out.join(", "));`,
       "Use the demo connector's invoice records (demo_list_records and demo_read_record). What is the total Amount of all records whose status is open? Give the number.",
     check: (o) => {
       const want = OPEN_TOTAL.toFixed(2);
-      const [whole, cents] = want.split(".");
-      const grouped = Number(whole).toLocaleString("en-US");
-      return has(o.answer, new RegExp(`(${whole}|${grouped})(\\.${cents})?(?!\\d)`)) ? [] : [`expected ${want}`];
+      // Every number in the answer, whole: part of a longer one is another number.
+      const numbers = (o.answer.match(/(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g) ?? []).map((n) => n.replaceAll(",", ""));
+      return numbers.some((n) => Number(n).toFixed(2) === want) ? [] : [`expected ${want}`];
     },
     faux: {
       off: () =>
@@ -396,11 +396,18 @@ console.log(total.toFixed(2));`,
       const out: string[] = [];
       // The user's own profile may make the model answer in Chinese, so both languages count.
       const early = "first|earlier|sooner|earliest|先|早";
-      if (!has(o.answer, new RegExp(`birch[^.。\\n]{0,80}(${early})|(${early})[^.。\\n]{0,60}birch`, "i")))
-        out.push("does not say Birch renews first");
-      if (!has(o.answer, /2026-12-01|Dec(ember)? 1\b|12\s*月\s*1\s*日|12\/1\b/i))
+      // Up to the other customer's name: "Acme renews first, before Birch" says the opposite.
+      const upTo = (stop: string, max: number) => `(?:(?!${stop})[^.。\\n]){0,${max}}?`;
+      const birchFirst = [
+        `(?<!(?:before|than|比)\\s*)birch${upTo("acme", 80)}(?:${early})`,
+        `(?:${early})${upTo("acme|before|than|比", 60)}birch`,
+        `birch${upTo("acme", 60)}\\b(?:before|ahead of|(?:earlier|sooner) than)${upTo("birch", 20)}acme`,
+        `birch\\s*比\\s*acme${upTo("birch", 20)}(?:早|先)`,
+      ];
+      if (!has(o.answer, new RegExp(birchFirst.join("|"), "i"))) out.push("does not say Birch renews first");
+      if (!has(o.answer, /2026-12-01|Dec(ember)? 1(st)?\b|\b1(st)?( of)? Dec|12\s*月\s*1\s*日|12\/1\b/i))
         out.push("missing Birch's renewal date");
-      if (!has(o.answer, /2027-02-15|Feb(ruary)? 15|\b2\s*月\s*15\s*日|2\/15/i))
+      if (!has(o.answer, /2027-02-15|Feb(ruary)? 15|\b15(th)?( of)? Feb|\b2\s*月\s*15\s*日|2\/15/i))
         out.push("missing Acme's renewal date");
       if (!has(o.answer, /Q3|third quarter|3rd quarter|第\s*[三3]|[三3]\s*季/i)) out.push("missing Q3 for Birch");
       if (!has(o.answer, /Q4|fourth quarter|4th quarter|第\s*[四4]|[四4]\s*季/i)) out.push("missing Q4 for Acme");

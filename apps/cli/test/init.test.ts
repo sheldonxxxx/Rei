@@ -98,8 +98,28 @@ describe("rei init", () => {
     expect(value(text, "REI_EVENTS_KEY")).toMatch(/^[0-9a-f]{64}$/);
     // An empty line is a missing value, so a new one is made.
     expect(value(text, "GARAGE_ADMIN_TOKEN")).toMatch(/^[0-9a-f]{32}$/);
+    // Only those two lines changed.
+    const other = (t: string) => t.split("\n").filter((l) => !/^(REI_EVENTS_KEY|GARAGE_ADMIN_TOKEN)=/.test(l));
+    expect(other(text)).toEqual(other(SET_UP_SECRETS));
     // Rewriting an existing non-empty file keeps a private backup of the previous contents.
     expect(r.host.files.get(`${SECRETS}.bak`)).toEqual({ text: without, mode: 0o600 });
+  });
+
+  it("keeps the lines it does not know and a bucket of another name, and brings back a lost bucket name", async () => {
+    const r = makeRig();
+    const own = `${SET_UP_SECRETS.replace(/^REI_EVENTS_KEY=.*\n/m, "").replace("=rei-files", "=my-files")}# mine\nREI_FCM_SERVICE_ACCOUNT_JSON={"a":"b=c"}\n`;
+    r.host.files.set(SECRETS, { text: own, mode: 0o600 });
+    const lines: string[] = [];
+    expect(await initSecrets(r.ctx, (l) => lines.push(l))).toBe(0);
+    const text = r.host.readText(SECRETS)!;
+    expect(text.startsWith(own)).toBe(true);
+    expect(text.slice(own.length)).toMatch(/^REI_EVENTS_KEY=[0-9a-f]{64}\n$/);
+    expect(lines).toContain(`added to ${SECRETS}: REI_EVENTS_KEY`);
+
+    const nameless = SET_UP_SECRETS.replace(/^GARAGE_DEFAULT_BUCKET=.*\n/m, "");
+    r.host.files.set(SECRETS, { text: nameless, mode: 0o600 });
+    expect(await initSecrets(r.ctx, () => {})).toBe(0);
+    expect(r.host.readText(SECRETS)).toBe(`${nameless}GARAGE_DEFAULT_BUCKET=rei-files\n`);
   });
 
   it("refuses to overwrite an unreadable secrets.env or legacy secret file", async () => {

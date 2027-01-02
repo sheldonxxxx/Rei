@@ -1,7 +1,39 @@
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { compareFindings, fingerprint, scanSource } from "../../scripts/check-ui.mjs";
 
 describe("ui guardrail", () => {
+  it("prunes what is fixed and refuses to take in anything new", () => {
+    const repo = fileURLToPath(new URL("../../", import.meta.url));
+    const dir = mkdtempSync(join(tmpdir(), "rei-check-ui-"));
+    try {
+      const page = join(dir, "apps/web/src/Page.tsx");
+      const baseline = join(dir, "ui-baseline.json");
+      mkdirSync(join(dir, "apps/web/src"), { recursive: true });
+      cpSync(join(repo, "scripts/check-ui.mjs"), join(dir, "scripts/check-ui.mjs"));
+      symlinkSync(join(repo, "node_modules"), join(dir, "node_modules"));
+      const prune = () => spawnSync(process.execPath, [join(dir, "scripts/check-ui.mjs"), "--prune"]).status;
+      const accepted = () => Object.keys(JSON.parse(readFileSync(baseline, "utf8")).findings).length;
+      const old = 'export const Old = () => <input type="text" />;\n';
+      writeFileSync(page, old);
+      const [finding] = scanSource("apps/web/src/Page.tsx", old);
+      writeFileSync(baseline, JSON.stringify({ findings: { [fingerprint(finding, () => old)]: 1 } }));
+
+      writeFileSync(page, `${old}export const New = () => <select />;\n`);
+      expect(prune()).toBe(1);
+      expect(accepted()).toBe(1);
+      writeFileSync(page, "export const Old = () => null;\n");
+      expect(prune()).toBe(0);
+      expect(accepted()).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("flags title attributes, raw icon buttons, primitive icon sizes, raw controls, hardcoded colors, direct dialogs, modal width overrides, and unapproved radii", () => {
     const sample = `
       export function Bad() {
